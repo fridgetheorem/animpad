@@ -11,7 +11,7 @@
 
 ## Run animpad
 
-- `cd C:\Users\camer\repos\animpad`
+- `cd <YOUR INSTALL FOLDER>`
 - `npm install` (installs dependencies, e.g. the GIF encoder)
 - `npm start`
 - Open http://localhost:5173 in your browser.
