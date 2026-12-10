@@ -12,7 +12,7 @@ export function uid() {
 export function createShape(type, props = {}) {
   const base = {
     id: uid(),
-    type,            // 'note' | 'rect' | 'ellipse' | 'text' | 'arrow'
+    type,            // 'note' | 'rect' | 'ellipse' | 'text' | 'arrow' | 'image'
     x: 0,
     y: 0,
     w: 160,
@@ -26,6 +26,12 @@ export function createShape(type, props = {}) {
     // arrow curvature: signed perpendicular offset of the bezier control
     // point from the chord midpoint, in world units. 0 = straight line.
     curve: 0,
+    // arrow endpoint bindings: when set, the endpoint tracks a shape's anchor.
+    // { shapeId, anchor } where anchor is 'c'|'n'|'e'|'s'|'w'. null = free.
+    startBind: type === 'arrow' ? null : undefined,
+    endBind: type === 'arrow' ? null : undefined,
+    // image shapes carry a data URL in `src`.
+    src: type === 'image' ? '' : undefined,
     // flow: optional marker that travels along an arrow during playback.
     flow: type === 'arrow' ? defaultFlow() : null,
   };
@@ -87,6 +93,8 @@ export function normalizeBoard(board) {
     for (const s of frame.shapes) {
       if (s.type === 'arrow' && !s.flow) s.flow = defaultFlow();
       if (s.type === 'arrow' && typeof s.curve !== 'number') s.curve = 0;
+      if (s.type === 'arrow' && s.startBind === undefined) s.startBind = null;
+      if (s.type === 'arrow' && s.endBind === undefined) s.endBind = null;
     }
   }
   return board;

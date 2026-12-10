@@ -3,6 +3,7 @@
 import { flowProgress, drawFlowMarker } from './flow.js';
 import { DEFAULT_FRAME_MS } from './model.js';
 import { frameRegion, lerpRegion, cameraForRegion } from './camera.js';
+import { syncArrowBindings } from './renderer.js';
 
 function easeInOut(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
 function lerp(a, b, t) { return a + (b - a) * t; }
@@ -47,6 +48,9 @@ export function resolveTime(frames, timeMs) {
 export function composeScene(frames, segIndex, localT) {
   const frameA = frames[segIndex];
   const frameB = frames[Math.min(frames.length - 1, segIndex + 1)];
+  // Resolve bound arrow endpoints so tweening uses up-to-date positions.
+  syncArrowBindings(frameA.shapes);
+  if (frameB !== frameA) syncArrowBindings(frameB.shapes);
   const t = easeInOut(localT);
   const shapes = [];
   const flows = [];

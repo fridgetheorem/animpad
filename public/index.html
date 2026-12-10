@@ -12,7 +12,8 @@
     <header id="topbar">
       <div class="brand">animpad</div>
       <div class="project-info">
-        <span id="project-name">Untitled board</span>
+        <span id="project-name" title="Double-click to rename">Untitled board</span>
+        <span id="save-status" class="save-status"></span>
       </div>
       <div class="topbar-actions">
         <button id="btn-projects" class="btn" title="Open projects">Projects</button>
@@ -57,6 +58,20 @@
       <aside id="properties" class="hidden">
         <div class="prop-head">Properties</div>
         <div class="prop-empty">Select a shape to edit its properties.</div>
+
+        <!-- Fill/stroke colors for box-like shapes (note/rect/ellipse) -->
+        <div id="prop-shape" class="hidden">
+          <h3>Colors</h3>
+          <label class="prop-row">
+            <span>Fill</span>
+            <input type="color" id="shape-fill" value="#cfe3ff" />
+            <button id="shape-fill-none" class="btn btn-sm" title="No fill">None</button>
+          </label>
+          <label class="prop-row">
+            <span>Border</span>
+            <input type="color" id="shape-stroke" value="#333333" />
+          </label>
+        </div>
 
         <div id="prop-flow" class="hidden">
           <h3>Arrow</h3>

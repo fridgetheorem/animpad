@@ -94,6 +94,22 @@ export class Renderer {
       return;
     }
 
+    if (s.type === 'image') {
+      const img = getImage(s.src);
+      if (img && img.complete && img.naturalWidth) {
+        ctx.drawImage(img, p.x, p.y, w, h);
+      } else {
+        // Placeholder box while the image decodes.
+        ctx.fillStyle = '#e8e8e4';
+        ctx.fillRect(p.x, p.y, w, h);
+        ctx.strokeStyle = '#bbb';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(p.x, p.y, w, h);
+      }
+      ctx.restore();
+      return;
+    }
+
     ctx.fillStyle = s.fill;
     ctx.strokeStyle = s.stroke;
     ctx.lineWidth = Math.max(1, 2 * scale);
@@ -261,6 +277,56 @@ export function boxHandles(s) {
     { x: s.x + s.w, y: s.y + s.h, kind: 'se' },
     { x: s.x, y: s.y + s.h, kind: 'sw' },
   ];
+}
+
+// Anchor points on a box-like shape that arrows can snap/bind to:
+// center + four edge midpoints. Keyed by 'c','n','e','s','w'.
+export function shapeAnchors(s) {
+  const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+  return {
+    c: { x: cx, y: cy },
+    n: { x: cx, y: s.y },
+    s: { x: cx, y: s.y + s.h },
+    w: { x: s.x, y: cy },
+    e: { x: s.x + s.w, y: cy },
+  };
+}
+
+// Image cache keyed by src (data URL). Decoding is async; when an image
+// finishes loading it calls the registered onImageLoad so the app repaints.
+const imageCache = new Map();
+let onImageLoad = null;
+export function setImageLoadCallback(fn) { onImageLoad = fn; }
+
+function getImage(src) {
+  if (!src) return null;
+  let img = imageCache.get(src);
+  if (!img) {
+    img = new Image();
+    img.onload = () => { if (onImageLoad) onImageLoad(); };
+    img.src = src;
+    imageCache.set(src, img);
+  }
+  return img;
+}
+
+// Update every bound arrow's endpoints from its target anchors, in place.
+// Call before rendering/hit-testing a frame so bindings stay in sync.
+export function syncArrowBindings(shapes) {
+  const byId = new Map(shapes.map((s) => [s.id, s]));
+  for (const s of shapes) {
+    if (s.type !== 'arrow') continue;
+    if (s.startBind) {
+      const t = byId.get(s.startBind.shapeId);
+      if (t) { const a = shapeAnchors(t)[s.startBind.anchor]; s.x = a.x; s.y = a.y; }
+      else s.startBind = null; // target gone
+    }
+    if (s.endBind) {
+      const t = byId.get(s.endBind.shapeId);
+      if (t) { const a = shapeAnchors(t)[s.endBind.anchor]; s.x2 = a.x; s.y2 = a.y; }
+      else s.endBind = null;
+    }
+  }
 }
 
 function roundRect(ctx, x, y, w, h, r) {
