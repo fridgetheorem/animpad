@@ -6,6 +6,7 @@ import { timelineTotal, resolveTime, renderScene } from './playback.js';
 import { frameRegion } from './camera.js';
 import { drawFlowMarker } from './flow.js';
 import { exportGif, downloadBlob } from './export-gif.js';
+import { markdownToHtml, htmlToMarkdown } from './markdown.js';
 import * as store from './storage.js';
 
 const canvas = document.getElementById('canvas');
@@ -632,21 +633,29 @@ canvas.addEventListener('wheel', (e) => {
 /* ---------- Inline text editor ---------- */
 
 function openTextEditor(shape) {
+  if (shape.textMode === 'markdown') return openMarkdownEditor(shape);
+  openPlainEditor(shape);
+}
+
+// Shared geometry: position an editor element exactly over the shape box.
+function placeEditorEl(el, shape) {
   const b = shapeBounds(shape);
   const p = renderer.worldToScreen(b.x, b.y);
   const scale = renderer.camera.scale;
+  el.style.left = p.x + 'px';
+  el.style.top = p.y + 'px';
+  el.style.width = b.w * scale + 'px';
+  el.style.height = b.h * scale + 'px';
+  el.style.padding = (8 * scale) + 'px';
+  el.style.fontSize = (14 * scale) + 'px';
+  el.style.lineHeight = (18 * scale) + 'px';
+}
+
+function openPlainEditor(shape) {
   const ta = document.createElement('textarea');
   ta.className = 'text-editor';
   ta.value = shape.text || '';
-  // Match the canvas text metrics so the overlay sits exactly on the shape:
-  // same top-left, same box size, same padding/font/line-height (all scaled).
-  ta.style.left = p.x + 'px';
-  ta.style.top = p.y + 'px';
-  ta.style.width = b.w * scale + 'px';
-  ta.style.height = b.h * scale + 'px';
-  ta.style.padding = (8 * scale) + 'px';
-  ta.style.fontSize = (14 * scale) + 'px';
-  ta.style.lineHeight = (18 * scale) + 'px';
+  placeEditorEl(ta, shape);
   overlay.appendChild(ta);
   ta.focus();
   ta.select();
@@ -660,6 +669,38 @@ function openTextEditor(shape) {
   ta.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') { ta.value = shape.text || ''; ta.blur(); }
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) ta.blur();
+  });
+}
+
+// WYSIWYG editor: contentEditable showing rendered markdown. Ctrl+B / Ctrl+I
+// toggle formatting via execCommand; on commit we convert HTML -> markdown.
+function openMarkdownEditor(shape) {
+  const ed = document.createElement('div');
+  ed.className = 'text-editor md-editor';
+  ed.contentEditable = 'true';
+  ed.innerHTML = markdownToHtml(shape.text || '');
+  placeEditorEl(ed, shape);
+  overlay.appendChild(ed);
+  ed.focus();
+  document.getSelection().selectAllChildren(ed);
+  let cancelled = false;
+  const commit = () => {
+    const md = cancelled ? (shape.text || '') : htmlToMarkdown(ed);
+    if (md !== (shape.text || '')) { pushHistory(); shape.text = md; }
+    ed.remove();
+    draw();
+    renderFrameThumb(state.frameIndex);
+  };
+  ed.addEventListener('blur', commit);
+  ed.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') { cancelled = true; ed.blur(); return; }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'b') {
+      ev.preventDefault(); document.execCommand('bold'); return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'i') {
+      ev.preventDefault(); document.execCommand('italic'); return;
+    }
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) ed.blur();
   });
 }
 
@@ -865,7 +906,9 @@ document.getElementById('btn-add-frame').addEventListener('click', () => {
   pushHistory();
   const current = activeFrame();
   const frame = createFrame('Frame ' + (state.board.frames.length + 1));
-  frame.shapes = current.shapes.map((s) => ({ ...s }));
+  // Deep-clone shapes so nested props (flow, bindings) are per-frame, not
+  // shared by reference. Keep ids so tweening/bindings match across frames.
+  frame.shapes = current.shapes.map((s) => structuredClone(s));
   frame.duration = current.duration || DEFAULT_FRAME_MS;
   state.board.frames.push(frame);
   state.frameIndex = state.board.frames.length - 1;
@@ -1232,6 +1275,7 @@ const flowFields = document.getElementById('flow-fields');
 const shapeFill = document.getElementById('shape-fill');
 const shapeFillNone = document.getElementById('shape-fill-none');
 const shapeStroke = document.getElementById('shape-stroke');
+const shapeTextMode = document.getElementById('shape-textmode');
 const el = {
   curve: document.getElementById('arrow-curve'),
   curveVal: document.getElementById('arrow-curve-val'),
@@ -1272,6 +1316,7 @@ function updatePropertiesPanel() {
   if (hasColors) {
     shapeFill.value = normalizeColor(shape.fill, '#cccccc');
     shapeStroke.value = normalizeColor(shape.stroke, '#333333');
+    shapeTextMode.value = shape.textMode || 'plain';
   }
   if (!isArrow) return;
 
@@ -1370,6 +1415,15 @@ shapeFillNone.addEventListener('click', () => {
   if (!shape) return;
   pushHistory();
   shape.fill = 'transparent';
+  draw();
+  renderFrameThumb(state.frameIndex);
+});
+
+shapeTextMode.addEventListener('change', () => {
+  const shape = selectedShape();
+  if (!shape) return;
+  pushHistory();
+  shape.textMode = shapeTextMode.value;
   draw();
   renderFrameThumb(state.frameIndex);
 });

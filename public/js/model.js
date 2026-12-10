@@ -18,6 +18,7 @@ export function createShape(type, props = {}) {
     w: 160,
     h: 90,
     text: '',
+    textMode: 'plain',   // 'plain' | 'markdown'
     fill: defaultFill(type),
     stroke: '#333333',
     // arrow uses x,y (start) and x2,y2 (end)
@@ -95,6 +96,13 @@ export function normalizeBoard(board) {
       if (s.type === 'arrow' && typeof s.curve !== 'number') s.curve = 0;
       if (s.type === 'arrow' && s.startBind === undefined) s.startBind = null;
       if (s.type === 'arrow' && s.endBind === undefined) s.endBind = null;
+      // Break any shared nested-object references from the old shallow-clone
+      // bug so each frame's shape owns its own flow/bindings.
+      if (s.flow) s.flow = structuredClone(s.flow);
+      if (s.startBind) s.startBind = structuredClone(s.startBind);
+      if (s.endBind) s.endBind = structuredClone(s.endBind);
+      // Text rendering mode: 'plain' (default) or 'markdown'.
+      if (s.textMode === undefined) s.textMode = 'plain';
     }
   }
   return board;

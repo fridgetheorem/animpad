@@ -1,5 +1,6 @@
 // Canvas renderer with an infinite-canvas camera (pan + zoom).
 // Camera maps world coordinates to screen: screen = (world - offset) * scale.
+import { parseMarkdown, blockScale } from './markdown.js';
 
 export class Renderer {
   constructor(canvas) {
@@ -128,12 +129,18 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // Text content
+    // Text content: plain (wrapped) or markdown (styled runs).
     if (s.text) {
-      ctx.fillStyle = '#222';
-      ctx.font = `${14 * scale}px system-ui, sans-serif`;
       ctx.textBaseline = 'top';
-      wrapText(ctx, s.text, p.x + 8 * scale, p.y + 8 * scale, w - 16 * scale, 18 * scale);
+      const x = p.x + 8 * scale, y = p.y + 8 * scale;
+      const maxW = w - 16 * scale;
+      if (s.textMode === 'markdown') {
+        drawMarkdown(ctx, s.text, x, y, maxW, scale);
+      } else {
+        ctx.fillStyle = '#222';
+        ctx.font = `${14 * scale}px system-ui, sans-serif`;
+        wrapText(ctx, s.text, x, y, maxW, 18 * scale);
+      }
     }
 
     ctx.restore();
@@ -354,4 +361,41 @@ function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
     }
   }
   if (line) ctx.fillText(line, x, y);
+}
+
+// Draw markdown as styled, wrapped runs. Supports headings, bullets, and
+// inline bold/italic/code. Approximate but consistent with the editor.
+function drawMarkdown(ctx, src, x, y, maxWidth, scale) {
+  const base = 14 * scale;
+  const blocks = parseMarkdown(src);
+  let cy = y;
+  for (const block of blocks) {
+    const bs = blockScale(block.kind);
+    const size = base * bs;
+    const lineH = size * 1.3;
+    const indent = block.kind === 'li' ? 14 * scale : 0;
+    let cx = x + indent;
+    if (block.kind === 'li') {
+      ctx.fillStyle = '#222';
+      ctx.font = `${size}px system-ui, sans-serif`;
+      ctx.fillText('\u2022', x, cy);
+    }
+    // Lay out runs as words, wrapping within maxWidth.
+    for (const run of block.runs) {
+      const weight = run.bold ? '600 ' : '';
+      const style = run.italic ? 'italic ' : '';
+      ctx.font = `${style}${weight}${size}px ${run.code ? 'monospace' : 'system-ui, sans-serif'}`;
+      ctx.fillStyle = run.code ? '#b1004b' : (block.kind[0] === 'h' ? '#111' : '#222');
+      for (const word of run.text.split(/(\s+)/)) {
+        if (word === '') continue;
+        const wWidth = ctx.measureText(word).width;
+        if (cx + wWidth > x + maxWidth && cx > x + indent) {
+          cy += lineH; cx = x + indent;
+        }
+        ctx.fillText(word, cx, cy);
+        cx += wWidth;
+      }
+    }
+    cy += lineH;
+  }
 }
