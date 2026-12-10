@@ -1,0 +1,291 @@
+// Canvas renderer with an infinite-canvas camera (pan + zoom).
+// Camera maps world coordinates to screen: screen = (world - offset) * scale.
+
+export class Renderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.camera = { x: 0, y: 0, scale: 1 }; // x,y = world point at top-left of screen
+    this.dpr = window.devicePixelRatio || 1;
+    this.resize();
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    this.dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.max(1, Math.round(rect.width * this.dpr));
+    this.canvas.height = Math.max(1, Math.round(rect.height * this.dpr));
+    this.viewWidth = rect.width;
+    this.viewHeight = rect.height;
+  }
+
+  // Coordinate transforms
+  worldToScreen(wx, wy) {
+    return {
+      x: (wx - this.camera.x) * this.camera.scale,
+      y: (wy - this.camera.y) * this.camera.scale,
+    };
+  }
+  screenToWorld(sx, sy) {
+    return {
+      x: sx / this.camera.scale + this.camera.x,
+      y: sy / this.camera.scale + this.camera.y,
+    };
+  }
+
+  // Zoom around a screen anchor point so content under cursor stays put.
+  zoomAt(screenX, screenY, factor) {
+    const before = this.screenToWorld(screenX, screenY);
+    const next = Math.min(5, Math.max(0.1, this.camera.scale * factor));
+    this.camera.scale = next;
+    const after = this.screenToWorld(screenX, screenY);
+    this.camera.x += before.x - after.x;
+    this.camera.y += before.y - after.y;
+  }
+
+  panBy(dxScreen, dyScreen) {
+    this.camera.x -= dxScreen / this.camera.scale;
+    this.camera.y -= dyScreen / this.camera.scale;
+  }
+
+  clear() {
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = '#f6f6f4';
+    ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
+  }
+
+  drawGrid() {
+    const ctx = this.ctx;
+    const { scale } = this.camera;
+    const spacing = 40 * scale;
+    if (spacing < 6) return; // too dense, skip
+    const originX = -this.camera.x * scale;
+    const originY = -this.camera.y * scale;
+    let startX = originX % spacing;
+    let startY = originY % spacing;
+    ctx.strokeStyle = '#e2e2dc';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = startX; x < this.viewWidth; x += spacing) {
+      ctx.moveTo(Math.round(x) + 0.5, 0);
+      ctx.lineTo(Math.round(x) + 0.5, this.viewHeight);
+    }
+    for (let y = startY; y < this.viewHeight; y += spacing) {
+      ctx.moveTo(0, Math.round(y) + 0.5);
+      ctx.lineTo(this.viewWidth, Math.round(y) + 0.5);
+    }
+    ctx.stroke();
+  }
+
+  drawShape(s, opts = {}) {
+    const ctx = this.ctx;
+    const p = this.worldToScreen(s.x, s.y);
+    const scale = this.camera.scale;
+    const w = s.w * scale;
+    const h = s.h * scale;
+
+    ctx.save();
+    if (opts.alpha != null) ctx.globalAlpha = opts.alpha;
+
+    if (s.type === 'arrow') {
+      this.drawArrow(s);
+      ctx.restore();
+      return;
+    }
+
+    ctx.fillStyle = s.fill;
+    ctx.strokeStyle = s.stroke;
+    ctx.lineWidth = Math.max(1, 2 * scale);
+
+    if (s.type === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(p.x + w / 2, p.y + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
+      if (s.fill !== 'transparent') ctx.fill();
+      ctx.stroke();
+    } else if (s.type === 'text') {
+      // text has no box fill
+    } else {
+      // note + rect
+      roundRect(ctx, p.x, p.y, w, h, 8 * scale);
+      if (s.fill !== 'transparent') ctx.fill();
+      ctx.stroke();
+    }
+
+    // Text content
+    if (s.text) {
+      ctx.fillStyle = '#222';
+      ctx.font = `${14 * scale}px system-ui, sans-serif`;
+      ctx.textBaseline = 'top';
+      wrapText(ctx, s.text, p.x + 8 * scale, p.y + 8 * scale, w - 16 * scale, 18 * scale);
+    }
+
+    ctx.restore();
+  }
+
+  drawArrow(s) {
+    const ctx = this.ctx;
+    const a = this.worldToScreen(s.x, s.y);
+    const b = this.worldToScreen(s.x2, s.y2);
+    ctx.strokeStyle = s.stroke;
+    ctx.fillStyle = s.stroke;
+    ctx.lineWidth = Math.max(1, 2 * this.camera.scale);
+
+    // Draw straight or quadratic-curved shaft.
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    if (s.curve) {
+      const cp = arrowControlPoint(s);
+      const c = this.worldToScreen(cp.x, cp.y);
+      ctx.quadraticCurveTo(c.x, c.y, b.x, b.y);
+    } else {
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+
+    // Arrowhead aligned to the tangent near the tip.
+    const near = arrowPointAt(s, 0.97);
+    const nearS = this.worldToScreen(near.x, near.y);
+    const angle = Math.atan2(b.y - nearS.y, b.x - nearS.x);
+    const head = 10 * this.camera.scale + 4;
+    ctx.beginPath();
+    ctx.moveTo(b.x, b.y);
+    ctx.lineTo(b.x - head * Math.cos(angle - Math.PI / 7), b.y - head * Math.sin(angle - Math.PI / 7));
+    ctx.lineTo(b.x - head * Math.cos(angle + Math.PI / 7), b.y - head * Math.sin(angle + Math.PI / 7));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Selection chrome. Arrows get endpoint + curve handles; other shapes get
+  // a dashed box with corner resize handles.
+  drawSelection(s) {
+    const ctx = this.ctx;
+    if (s.type === 'arrow') {
+      this.drawHandles(arrowHandles(s).map((h) => this.worldToScreen(h.x, h.y)),
+        arrowHandles(s).map((h) => h.kind));
+      return;
+    }
+    const b = shapeBounds(s);
+    const p = this.worldToScreen(b.x, b.y);
+    const w = b.w * this.camera.scale;
+    const h = b.h * this.camera.scale;
+    ctx.save();
+    ctx.strokeStyle = '#5b8cff';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(p.x - 3, p.y - 3, w + 6, h + 6);
+    ctx.restore();
+    const corners = boxHandles(s).map((hp) => this.worldToScreen(hp.x, hp.y));
+    this.drawHandles(corners, boxHandles(s).map((hp) => hp.kind));
+  }
+
+  // Draw small square/round handles at the given screen points.
+  drawHandles(points, kinds = []) {
+    const ctx = this.ctx;
+    ctx.save();
+    points.forEach((p, i) => {
+      const kind = kinds[i] || 'square';
+      ctx.fillStyle = '#fff';
+      ctx.strokeStyle = '#5b8cff';
+      ctx.lineWidth = 1.5;
+      if (kind === 'curve') {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffe9a8';
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+        ctx.strokeRect(p.x - 4, p.y - 4, 8, 8);
+      }
+    });
+    ctx.restore();
+  }
+}
+
+export function shapeBounds(s) {
+  if (s.type === 'arrow') {
+    const c = arrowControlPoint(s);
+    const xs = [s.x, s.x2, c.x];
+    const ys = [s.y, s.y2, c.y];
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
+  return { x: s.x, y: s.y, w: s.w, h: s.h };
+}
+
+// Bezier control point for a (possibly curved) arrow, in world coords.
+// `curve` is a signed perpendicular offset from the chord midpoint.
+export function arrowControlPoint(s) {
+  const mx = (s.x + s.x2) / 2;
+  const my = (s.y + s.y2) / 2;
+  const dx = s.x2 - s.x, dy = s.y2 - s.y;
+  const len = Math.hypot(dx, dy) || 1;
+  // Perpendicular unit vector.
+  const px = -dy / len, py = dx / len;
+  const k = s.curve || 0;
+  return { x: mx + px * k, y: my + py * k };
+}
+
+// Point on the arrow at parameter t (0..1). Straight line when curve is 0,
+// quadratic bezier otherwise. Uses the actual control point so the flow
+// marker and the drawn curve agree exactly.
+export function arrowPointAt(s, t) {
+  if (!s.curve) {
+    return { x: s.x + (s.x2 - s.x) * t, y: s.y + (s.y2 - s.y) * t };
+  }
+  const c = arrowControlPoint(s);
+  const mt = 1 - t;
+  return {
+    x: mt * mt * s.x + 2 * mt * t * c.x + t * t * s.x2,
+    y: mt * mt * s.y + 2 * mt * t * c.y + t * t * s.y2,
+  };
+}
+
+// Handle positions in world coords. Each has { x, y, kind }.
+// Arrow: tail (start), tip (end), curve (control-point midpoint handle).
+export function arrowHandles(s) {
+  const mid = arrowPointAt(s, 0.5);
+  return [
+    { x: s.x, y: s.y, kind: 'tail' },
+    { x: s.x2, y: s.y2, kind: 'tip' },
+    { x: mid.x, y: mid.y, kind: 'curve' },
+  ];
+}
+
+// Box shapes: four corners for resizing.
+export function boxHandles(s) {
+  return [
+    { x: s.x, y: s.y, kind: 'nw' },
+    { x: s.x + s.w, y: s.y, kind: 'ne' },
+    { x: s.x + s.w, y: s.y + s.h, kind: 'se' },
+    { x: s.x, y: s.y + s.h, kind: 'sw' },
+  ];
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+  const words = String(text).split(/\s+/);
+  let line = '';
+  for (const word of words) {
+    const test = line ? line + ' ' + word : word;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      ctx.fillText(line, x, y);
+      line = word;
+      y += lineHeight;
+    } else {
+      line = test;
+    }
+  }
+  if (line) ctx.fillText(line, x, y);
+}

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>animpad</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top bar -->
+    <header id="topbar">
+      <div class="brand">animpad</div>
+      <div class="project-info">
+        <span id="project-name">Untitled board</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-projects" class="btn" title="Open projects">Projects</button>
+        <button id="btn-save" class="btn" title="Save board">Save</button>
+      </div>
+    </header>
+
+    <div id="main">
+      <!-- Left tool palette -->
+      <aside id="toolbar">
+        <button class="tool" data-tool="select" title="Select / move (V)">
+          <span class="tool-glyph">⤢</span>
+        </button>
+        <button class="tool" data-tool="note" title="Sticky note (N)">
+          <span class="tool-glyph">▢</span>
+        </button>
+        <button class="tool" data-tool="rect" title="Rectangle (R)">
+          <span class="tool-glyph">▭</span>
+        </button>
+        <button class="tool" data-tool="ellipse" title="Ellipse (O)">
+          <span class="tool-glyph">◯</span>
+        </button>
+        <button class="tool" data-tool="text" title="Text (T)">
+          <span class="tool-glyph">T</span>
+        </button>
+        <button class="tool" data-tool="arrow" title="Arrow / connector (A)">
+          <span class="tool-glyph">↗</span>
+        </button>
+        <div class="tool-sep"></div>
+        <button class="tool" data-tool="delete" title="Delete selection (Del)">
+          <span class="tool-glyph">🗑</span>
+        </button>
+      </aside>
+
+      <!-- Canvas stage -->
+      <div id="stage">
+        <canvas id="canvas"></canvas>
+        <div id="canvas-overlay"></div>
+        <div id="zoom-indicator">100%</div>
+
+      <!-- Floating properties panel (overlays the canvas) -->
+      <aside id="properties" class="hidden">
+        <div class="prop-head">Properties</div>
+        <div class="prop-empty">Select a shape to edit its properties.</div>
+
+        <div id="prop-flow" class="hidden">
+          <h3>Arrow</h3>
+          <label class="prop-row">
+            <span>Curve</span>
+            <input type="range" id="arrow-curve" min="-300" max="300" step="5" value="0" />
+            <span id="arrow-curve-val" class="prop-val"></span>
+          </label>
+          <h3>Flow animation</h3>
+          <label class="prop-row">
+            <input type="checkbox" id="flow-enabled" />
+            <span>Animate flow along this arrow</span>
+          </label>
+          <div id="flow-fields">
+            <label class="prop-row">
+              <span>Marker</span>
+              <select id="flow-kind">
+                <option value="dot">Dot</option>
+                <option value="pulse">Pulse</option>
+                <option value="text">Text</option>
+              </select>
+            </label>
+            <label class="prop-row" id="flow-text-row">
+              <span>Text</span>
+              <input type="text" id="flow-text" placeholder="e.g. request" />
+            </label>
+            <label class="prop-row">
+              <span>Color</span>
+              <input type="color" id="flow-color" value="#e5484d" />
+            </label>
+            <label class="prop-row">
+              <span>Size</span>
+              <input type="range" id="flow-size" min="4" max="40" step="1" />
+              <span id="flow-size-val" class="prop-val"></span>
+            </label>
+            <label class="prop-row">
+              <span>Start</span>
+              <input type="range" id="flow-start" min="0" max="1" step="0.05" />
+              <span id="flow-start-val" class="prop-val"></span>
+            </label>
+            <label class="prop-row">
+              <span>Travel</span>
+              <input type="range" id="flow-duration" min="0.1" max="1" step="0.05" />
+              <span id="flow-duration-val" class="prop-val"></span>
+            </label>
+            <label class="prop-row">
+              <input type="checkbox" id="flow-loop" />
+              <span>Loop within frame</span>
+            </label>
+          </div>
+        </div>
+      </aside>
+      </div><!-- /#stage -->
+    </div>
+
+    <!-- Bottom timeline / frames strip -->
+    <footer id="timeline">
+      <div class="timeline-header">
+        <span class="timeline-title">Timeline</span>
+        <button id="btn-add-frame" class="btn btn-sm">+ Frame</button>
+        <button id="btn-play" class="btn btn-sm" title="Play animation">▶ Play</button>
+        <div class="timeline-spacer"></div>
+        <label class="dur-label" title="Selected frame duration (ms)">
+          Frame length
+          <input id="frame-duration" type="number" min="50" step="50" value="900" /> ms
+        </label>
+        <div class="field-sep"></div>
+        <label class="dur-label" title="Auto-fit margin (world units)">
+          Margin
+          <input id="frame-margin" type="number" min="0" step="10" value="60" />
+        </label>
+        <button id="btn-set-region" class="btn btn-sm" title="Drag a rectangle on the canvas to set this frame's output region">Set region</button>
+        <button id="btn-clear-region" class="btn btn-sm" title="Revert to auto-fit">Clear region</button>
+        <span id="region-status" class="region-status">auto-fit</span>
+        <div class="field-sep"></div>
+        <button id="btn-export-gif" class="btn btn-sm" title="Export animation as GIF">Export GIF</button>
+      </div>
+      <!-- Scrubber: proportional segments + draggable playhead -->
+      <div id="scrubber">
+        <div id="scrubber-track"></div>
+        <div id="playhead"></div>
+      </div>
+      <div id="frames-strip"></div>
+    </footer>
+  </div>
+
+  <!-- Projects modal -->
+  <div id="projects-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-body">
+      <div class="modal-head">
+        <h2>Projects</h2>
+        <button class="btn btn-sm" data-close>Close</button>
+      </div>
+      <div class="modal-actions">
+        <input id="new-project-name" type="text" placeholder="New board name" />
+        <button id="btn-create-project" class="btn">Create</button>
+      </div>
+      <ul id="project-list"></ul>
+    </div>
+  </div>
+
+  <!-- Export progress overlay -->
+  <div id="export-overlay" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-body export-body">
+      <h2>Exporting GIF…</h2>
+      <div class="progress-track"><div id="export-bar" class="progress-bar"></div></div>
+      <div id="export-status" class="proj-meta"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

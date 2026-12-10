@@ -1,0 +1,14 @@
+{
+  "name": "animpad",
+  "version": "0.1.0",
+  "description": "Whiteboard/scratchpad animation and diagram tool, locally hosted in the browser.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  },
+  "private": true,
+  "dependencies": {
+    "gif.js": "^0.2.0"
+  }
+}
