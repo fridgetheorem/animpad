@@ -84,68 +84,104 @@
           </label>
         </div>
 
-        <div id="prop-flow" class="hidden">
+        <div id="prop-arrow" class="hidden">
           <h3>Arrow</h3>
           <label class="prop-row">
             <span>Curve</span>
             <input type="range" id="arrow-curve" min="-300" max="300" step="5" value="0" />
             <span id="arrow-curve-val" class="prop-val"></span>
           </label>
-          <h3>Flow animation</h3>
+        </div>
+
+        <!-- Per-shape start->end tween within the current frame -->
+        <div id="prop-anim" class="hidden">
+          <h3>Animate (this frame)</h3>
           <label class="prop-row">
-            <input type="checkbox" id="flow-enabled" />
-            <span>Animate flow along this arrow</span>
+            <input type="checkbox" id="anim-enabled" />
+            <span>Tween start \u2192 end</span>
           </label>
-          <div id="flow-fields">
+          <div id="anim-fields">
             <label class="prop-row">
-              <span>Marker</span>
-              <select id="flow-kind">
-                <option value="dot">Dot</option>
-                <option value="pulse">Pulse</option>
-                <option value="text">Text</option>
+              <span>Curve</span>
+              <select id="anim-curve">
+                <option value="linear">Linear</option>
+                <option value="easeIn">Ease in</option>
+                <option value="easeOut">Ease out</option>
+                <option value="easeInOut">Ease in-out</option>
               </select>
             </label>
-            <label class="prop-row" id="flow-text-row">
-              <span>Text</span>
-              <input type="text" id="flow-text" placeholder="e.g. request" />
-            </label>
-            <label class="prop-row">
-              <span>Color</span>
-              <input type="color" id="flow-color" value="#e5484d" />
-            </label>
-            <label class="prop-row">
-              <span>Size</span>
-              <input type="range" id="flow-size" min="4" max="40" step="1" />
-              <span id="flow-size-val" class="prop-val"></span>
-            </label>
-            <label class="prop-row">
-              <span>Start</span>
-              <input type="range" id="flow-start" min="0" max="1" step="0.05" />
-              <span id="flow-start-val" class="prop-val"></span>
-            </label>
-            <label class="prop-row">
-              <span>Travel</span>
-              <input type="range" id="flow-duration" min="0.1" max="1" step="0.05" />
-              <span id="flow-duration-val" class="prop-val"></span>
-            </label>
-            <label class="prop-row">
-              <input type="checkbox" id="flow-loop" />
-              <span>Loop within frame</span>
-            </label>
+            <div class="prop-row prop-btns">
+              <button id="anim-set-end" class="btn btn-sm" title="Record the shape's current position/size as the END state">Set end = current</button>
+              <button id="anim-clear-end" class="btn btn-sm" title="Clear the end state">Clear</button>
+            </div>
+            <div id="anim-status" class="prop-note"></div>
+          </div>
+        </div>
+
+        <!-- Effects (clips) on the selected shape in this frame -->
+        <div id="prop-effects" class="hidden">
+          <h3>Effects</h3>
+          <div class="prop-row prop-btns">
+            <button id="add-flow" class="btn btn-sm" title="Add a flow marker clip (arrows only)">+ Flow</button>
+            <button id="add-fade" class="btn btn-sm" title="Add a fade clip">+ Fade</button>
+          </div>
+          <div id="clip-editor" class="hidden">
+            <h3 id="clip-title">Clip</h3>
+            <div id="clip-flow-fields" class="hidden">
+              <label class="prop-row">
+                <span>Marker</span>
+                <select id="clip-kind">
+                  <option value="dot">Dot</option>
+                  <option value="pulse">Pulse</option>
+                  <option value="text">Text</option>
+                </select>
+              </label>
+              <label class="prop-row" id="clip-text-row">
+                <span>Text</span>
+                <input type="text" id="clip-text" placeholder="e.g. request" />
+              </label>
+              <label class="prop-row">
+                <span>Color</span>
+                <input type="color" id="clip-color" value="#e5484d" />
+              </label>
+              <label class="prop-row">
+                <span>Size</span>
+                <input type="range" id="clip-size" min="4" max="40" step="1" />
+                <span id="clip-size-val" class="prop-val"></span>
+              </label>
+              <label class="prop-row">
+                <input type="checkbox" id="clip-loop" />
+                <span>Loop</span>
+              </label>
+            </div>
+            <div id="clip-fade-fields" class="hidden">
+              <label class="prop-row">
+                <span>From</span>
+                <input type="range" id="clip-fade-from" min="0" max="1" step="0.05" />
+                <span id="clip-fade-from-val" class="prop-val"></span>
+              </label>
+              <label class="prop-row">
+                <span>To</span>
+                <input type="range" id="clip-fade-to" min="0" max="1" step="0.05" />
+                <span id="clip-fade-to-val" class="prop-val"></span>
+              </label>
+            </div>
+            <button id="clip-delete" class="btn btn-sm">Delete clip</button>
           </div>
         </div>
       </aside>
       </div><!-- /#stage -->
     </div>
 
-    <!-- Bottom timeline / frames strip -->
+    <!-- Premiere-style timeline -->
     <footer id="timeline">
       <div class="timeline-header">
         <span class="timeline-title">Timeline</span>
         <button id="btn-add-frame" class="btn btn-sm">+ Frame</button>
-        <button id="btn-play" class="btn btn-sm" title="Play animation">▶ Play</button>
+        <button id="btn-play" class="btn btn-sm" title="Play all frames">\u25b6 Play</button>
+        <button id="btn-play-frame" class="btn btn-sm" title="Play current frame only">\u25b6 Frame</button>
         <div class="timeline-spacer"></div>
-        <label class="dur-label" title="Selected frame duration (ms)">
+        <label class="dur-label" title="Current frame duration (ms)">
           Frame length
           <input id="frame-duration" type="number" min="50" step="50" value="900" /> ms
         </label>
@@ -158,14 +194,19 @@
         <button id="btn-clear-region" class="btn btn-sm" title="Revert to auto-fit">Clear region</button>
         <span id="region-status" class="region-status">auto-fit</span>
         <div class="field-sep"></div>
-        <button id="btn-export-gif" class="btn btn-sm" title="Export animation as GIF">Export GIF</button>
+        <button id="btn-export-gif" class="btn btn-sm" title="Export all frames as GIF">Export GIF</button>
+        <button id="btn-export-mp4" class="btn btn-sm" title="Export all frames as video">Export MP4</button>
       </div>
-      <!-- Scrubber: proportional segments + draggable playhead -->
-      <div id="scrubber">
-        <div id="scrubber-track"></div>
-        <div id="playhead"></div>
+
+      <!-- Frames row: each frame a block sized by its duration; drag edges to resize -->
+      <div id="frames-row" title="Frames in sequence"></div>
+
+      <!-- Current frame's local timeline: ruler + clip tracks + playhead -->
+      <div id="frame-timeline">
+        <div id="ft-ruler"></div>
+        <div id="ft-tracks"></div>
+        <div id="ft-playhead"></div>
       </div>
-      <div id="frames-strip"></div>
     </footer>
   </div>
 

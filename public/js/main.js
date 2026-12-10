@@ -1,11 +1,13 @@
 // animpad main app: tools, input, selection, frames, playback, projects.
 import { Renderer, shapeBounds, arrowHandles, boxHandles, arrowControlPoint, arrowPointAt,
   shapeAnchors, syncArrowBindings, setImageLoadCallback } from './renderer.js';
-import { createBoard, createFrame, createShape, normalizeBoard, DEFAULT_FRAME_MS } from './model.js';
-import { timelineTotal, resolveTime, renderScene } from './playback.js';
+import { createBoard, createFrame, createShape, normalizeBoard, DEFAULT_FRAME_MS,
+  uid, createClip, clipDefaults, CURVES, ANIMATABLE } from './model.js';
+import { timelineTotal, resolveTime, renderScene, composeFrame, shapeAtT } from './playback.js';
 import { frameRegion } from './camera.js';
 import { drawFlowMarker } from './flow.js';
 import { exportGif, downloadBlob } from './export-gif.js';
+import { exportVideo, videoSupported } from './export-video.js';
 import { markdownToHtml, htmlToMarkdown } from './markdown.js';
 import * as store from './storage.js';
 
@@ -19,6 +21,8 @@ const state = {
   tool: 'select',
   selectedId: null,
   selectedIds: new Set(),  // multi-selection from the marquee tool
+  clipSelId: null,         // selected effect clip on the frame timeline
+  playheadT: 0,            // playhead position 0..1 within the current frame
   // interaction
   drag: null,          // { mode, ... } active pointer interaction
   playing: false,
@@ -39,8 +43,8 @@ function loadBoardIntoState(board) {
   state.selectedId = null;
   state.selectedIds.clear();
   document.getElementById('project-name').textContent = board.name;
-  renderFramesStrip();
-  renderScrubber();
+  renderFramesRow();
+  renderFrameTimeline();
   syncFrameDurationInput();
   updatePropertiesPanel();
   draw();
@@ -87,8 +91,8 @@ function applySnapshot(snap) {
   state.frameIndex = Math.min(snap.frameIndex, state.board.frames.length - 1);
   state.selectedId = snap.selectedId;
   state.selectedIds.clear();
-  renderFramesStrip();
-  renderScrubber();
+  renderFramesRow();
+  renderFrameTimeline();
   syncFrameDurationInput();
   updatePropertiesPanel();
   draw();
@@ -211,7 +215,9 @@ function drawRegionOverlay(frame) {
 function selectShape(id) {
   state.selectedId = id;
   state.selectedIds.clear();
+  state.clipSelId = null;
   updatePropertiesPanel();
+  renderFrameTimeline();
 }
 
 /* ---------- Hit testing ---------- */
@@ -343,7 +349,7 @@ function deleteSelection() {
   state.selectedIds.clear();
   updatePropertiesPanel();
   draw();
-  renderFrameThumb(state.frameIndex);
+  renderFrameTimeline();
 }
 
 // True if two world-space rectangles overlap.
@@ -582,7 +588,7 @@ canvas.addEventListener('pointerup', (e) => {
     }
     state.drag = null;
     draw();
-    renderFrameThumb(state.frameIndex);
+    renderFrameTimeline();
     return;
   }
 
@@ -608,7 +614,7 @@ canvas.addEventListener('pointerup', (e) => {
   const up = renderer.screenToWorld(pos.sx, pos.sy);
   updateHoverCursor(up.x, up.y);
   draw();
-  renderFrameThumb(state.frameIndex);
+  renderFrameTimeline();
 });
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -663,7 +669,7 @@ function openPlainEditor(shape) {
     if (ta.value !== (shape.text || '')) { pushHistory(); shape.text = ta.value; }
     ta.remove();
     draw();
-    renderFrameThumb(state.frameIndex);
+    renderFrameTimeline();
   };
   ta.addEventListener('blur', commit);
   ta.addEventListener('keydown', (ev) => {
@@ -689,7 +695,7 @@ function openMarkdownEditor(shape) {
     if (md !== (shape.text || '')) { pushHistory(); shape.text = md; }
     ed.remove();
     draw();
-    renderFrameThumb(state.frameIndex);
+    renderFrameTimeline();
   };
   ed.addEventListener('blur', commit);
   ed.addEventListener('keydown', (ev) => {
@@ -762,7 +768,7 @@ function addImageFromFile(file) {
       activeFrame().shapes.push(s);
       selectShape(s.id);
       draw();
-      renderFrameThumb(state.frameIndex);
+      renderFrameTimeline();
     };
     probe.src = src;
   };
@@ -771,45 +777,85 @@ function addImageFromFile(file) {
 
 /* ---------- Frames / timeline ---------- */
 
-function renderFramesStrip() {
-  const strip = document.getElementById('frames-strip');
-  strip.innerHTML = '';
-  state.board.frames.forEach((frame, i) => {
-    const div = document.createElement('div');
-    div.className = 'frame-thumb' + (i === state.frameIndex ? ' active' : '');
-    const label = document.createElement('div');
-    label.className = 'frame-label';
-    label.textContent = frame.name;
+// Frames row: each frame is a block sized by its duration, in sequence.
+// Click to select; double-click name to rename; × to delete; drag right edge
+// to resize the frame's duration.
+function renderFramesRow() {
+  const row = document.getElementById('frames-row');
+  row.innerHTML = '';
+  const frames = state.board.frames;
+  const total = frames.reduce((a, f) => a + (f.duration || DEFAULT_FRAME_MS), 0) || 1;
+  frames.forEach((frame, i) => {
+    const dur = frame.duration || DEFAULT_FRAME_MS;
+    const block = document.createElement('div');
+    block.className = 'frame-block' + (i === state.frameIndex ? ' active' : '');
+    block.style.width = (dur / total * 100) + '%';
+    block.addEventListener('click', () => gotoFrame(i));
+
+    const label = document.createElement('span');
+    label.className = 'fb-label';
+    label.textContent = frame.name + ' · ' + dur + 'ms';
     label.title = 'Double-click to rename';
-    const c = document.createElement('canvas');
-    c.width = 220; c.height = 128;
-    // Delete button (shown per frame; blocked when only one frame remains).
+    label.addEventListener('dblclick', (ev) => { ev.stopPropagation(); startFrameRename(frame, label); });
+    block.appendChild(label);
+
     const del = document.createElement('button');
-    del.className = 'frame-del';
+    del.className = 'fb-del';
     del.textContent = '×';
     del.title = 'Delete frame';
-    del.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      deleteFrame(i);
-    });
-    div.appendChild(c);
-    div.appendChild(label);
-    div.appendChild(del);
-    div.addEventListener('click', () => {
-      state.frameIndex = i;
-      selectShape(null);
-      renderFramesStrip();
-      syncFrameDurationInput();
-      draw();
-    });
-    // Double-click the label to rename the frame inline.
-    label.addEventListener('dblclick', (ev) => {
-      ev.stopPropagation();
-      startFrameRename(frame, label);
-    });
-    strip.appendChild(div);
-    drawThumbInto(c, frame);
+    del.addEventListener('click', (ev) => { ev.stopPropagation(); deleteFrame(i); });
+    block.appendChild(del);
+
+    if (i < frames.length - 1 || frames.length === 1) {
+      // Resize handle on the right edge of every block.
+    }
+    const handle = document.createElement('div');
+    handle.className = 'fb-handle';
+    handle.title = 'Drag to change this frame\u2019s length';
+    handle.addEventListener('pointerdown', (ev) => startFrameResize(ev, i));
+    block.appendChild(handle);
+
+    row.appendChild(block);
   });
+}
+
+function gotoFrame(i) {
+  state.frameIndex = i;
+  selectShape(null);
+  state.clipSelId = null;
+  renderFramesRow();
+  renderFrameTimeline();
+  syncFrameDurationInput();
+  draw();
+}
+
+// Drag a frame block's right edge to change its duration (stable ms-per-px).
+function startFrameResize(ev, index) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const handle = ev.currentTarget;
+  handle.setPointerCapture(ev.pointerId);
+  const frames = state.board.frames;
+  pushHistory();
+  const row = document.getElementById('frames-row');
+  const rect = row.getBoundingClientRect();
+  const total = frames.reduce((a, f) => a + (f.duration || DEFAULT_FRAME_MS), 0) || 1;
+  const msPerPx = total / rect.width;
+  let beforeMs = 0;
+  for (let k = 0; k < index; k++) beforeMs += frames[k].duration || DEFAULT_FRAME_MS;
+  const move = (e) => {
+    const cursorMs = (e.clientX - rect.left) * msPerPx;
+    const v = Math.max(50, Math.round((cursorMs - beforeMs) / 50) * 50);
+    frames[index].duration = v;
+    renderFramesRow();
+    if (index === state.frameIndex) { syncFrameDurationInput(); renderFrameTimeline(); }
+  };
+  const up = () => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', up);
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', up);
 }
 
 // Delete a frame with confirmation. Refuses to remove the last frame.
@@ -820,20 +866,16 @@ function deleteFrame(index) {
     return;
   }
   const name = frames[index].name;
-  if (!confirm(`Delete "${name}"? This cannot be undone except with Ctrl+Z.`)) return;
+  if (!confirm(`Delete "${name}"? Undo with Ctrl+Z.`)) return;
   pushHistory();
   frames.splice(index, 1);
   state.frameIndex = Math.min(state.frameIndex, frames.length - 1);
   selectShape(null);
-  renderFramesStrip();
-  renderScrubber();
+  state.clipSelId = null;
+  renderFramesRow();
+  renderFrameTimeline();
   syncFrameDurationInput();
   draw();
-}
-
-function renderFrameThumb(index) {
-  const thumbs = document.querySelectorAll('#frames-strip .frame-thumb canvas');
-  if (thumbs[index]) drawThumbInto(thumbs[index], state.board.frames[index]);
 }
 
 // Inline rename of a frame via a temporary input over its label.
@@ -853,7 +895,7 @@ function startFrameRename(frame, label) {
       const v = input.value.trim();
       if (v && v !== frame.name) { pushHistory(); frame.name = v; }
     }
-    renderFramesStrip();
+    renderFramesRow();
   };
   input.addEventListener('blur', () => commit(true));
   input.addEventListener('keydown', (ev) => {
@@ -902,19 +944,20 @@ function drawThumbInto(c, frame) {
 }
 
 document.getElementById('btn-add-frame').addEventListener('click', () => {
-  // New frame copies current frame's shapes as a starting point for animation.
+  // New frame deep-copies the current frame (shapes + clips) as a starting
+  // point. Each frame is independent after this.
   pushHistory();
   const current = activeFrame();
   const frame = createFrame('Frame ' + (state.board.frames.length + 1));
-  // Deep-clone shapes so nested props (flow, bindings) are per-frame, not
-  // shared by reference. Keep ids so tweening/bindings match across frames.
   frame.shapes = current.shapes.map((s) => structuredClone(s));
+  frame.clips = (current.clips || []).map((c) => ({ ...structuredClone(c), id: uid() }));
   frame.duration = current.duration || DEFAULT_FRAME_MS;
   state.board.frames.push(frame);
   state.frameIndex = state.board.frames.length - 1;
   selectShape(null);
-  renderFramesStrip();
-  renderScrubber();
+  state.clipSelId = null;
+  renderFramesRow();
+  renderFrameTimeline();
   syncFrameDurationInput();
   draw();
 });
@@ -933,7 +976,7 @@ frameDurationInput.addEventListener('change', () => {
   if (v !== activeFrame().duration) pushHistory();
   activeFrame().duration = v;
   frameDurationInput.value = v;
-  renderScrubber();
+  renderFrameTimeline();
 });
 
 /* ---------- Per-frame output region ---------- */
@@ -1007,155 +1050,210 @@ function drawPendingRegion(region) {
 }
 
 /* ---------- Timeline scrubber ---------- */
+/* ---------- Frame timeline (ruler + clip tracks + playhead) ---------- */
+// Shows the CURRENT frame's local timeline [0..duration]. Clips are packed
+// onto shared lanes (greedy) so overlapping clips get separate rows.
 
-const scrubber = document.getElementById('scrubber');
-const scrubTrack = document.getElementById('scrubber-track');
-const playhead = document.getElementById('playhead');
+const ftRuler = document.getElementById('ft-ruler');
+const ftTracks = document.getElementById('ft-tracks');
+const ftPlayhead = document.getElementById('ft-playhead');
 
-// Build proportional segments sized by each frame's duration.
-function renderScrubber() {
-  const frames = state.board.frames;
-  scrubTrack.innerHTML = '';
-  // Display total includes every frame's duration (the last frame shows as a
-  // hold block) so each frame has a visible, resizable segment. This is a
-  // display measure; playback timing still uses timelineTotal().
-  const displayTotal = frames.reduce((a, f) => a + (f.duration || DEFAULT_FRAME_MS), 0) || 1;
-  frames.forEach((frame, i) => {
-    const seg = document.createElement('div');
-    seg.className = 'seg';
-    const dur = frame.duration || DEFAULT_FRAME_MS;
-    seg.style.width = (dur / displayTotal * 100) + '%';
-    seg.textContent = frame.name + ' \u00b7 ' + dur + 'ms';
-    seg.title = frame.name + ': ' + dur + 'ms (drag the right edge to resize)';
-    // Resize handle on every segment's right edge except the last.
-    if (i < frames.length - 1) {
-      const handle = document.createElement('div');
-      handle.className = 'seg-handle';
-      handle.title = 'Drag to change this frame\u2019s length';
-      handle.addEventListener('pointerdown', (ev) => startDurationDrag(ev, i));
-      seg.appendChild(handle);
-    }
-    scrubTrack.appendChild(seg);
-  });
-  setPlayheadFraction(0);
+// Greedy lane assignment: each clip goes on the first lane with no overlap.
+function layoutClipLanes(clips) {
+  const sorted = [...clips].sort((a, b) => a.start - b.start);
+  const laneEnds = []; // end ms of last clip on each lane
+  const laneOf = new Map();
+  for (const c of sorted) {
+    let lane = laneEnds.findIndex((end) => c.start >= end);
+    if (lane === -1) { lane = laneEnds.length; laneEnds.push(0); }
+    laneEnds[lane] = c.end;
+    laneOf.set(c.id, lane);
+  }
+  return { laneOf, laneCount: Math.max(1, laneEnds.length) };
 }
 
-// Drag a boundary handle to set frame[index]'s duration from the pointer's
-// position within the track, keeping the other frames' durations fixed.
-function startDurationDrag(ev, index) {
-  ev.preventDefault();
-  ev.stopPropagation();
-  const handle = ev.currentTarget;
-  handle.setPointerCapture(ev.pointerId);
-  const frames = state.board.frames;
-  pushHistory();
-  // Fixed left edge (ms) of this segment = sum of earlier frames' durations.
-  let beforeMs = 0;
-  for (let i = 0; i < index; i++) beforeMs += frames[i].duration || DEFAULT_FRAME_MS;
-  // Hold the ms-per-pixel scale constant during the drag using the display
-  // total at drag start, so the segment tracks the cursor smoothly.
-  const startTotal = frames.reduce((a, f) => a + (f.duration || DEFAULT_FRAME_MS), 0) || 1;
-  const rect = scrubTrack.getBoundingClientRect();
-  const msPerPx = startTotal / rect.width;
-  const move = (e) => {
-    const cursorMs = (e.clientX - rect.left) * msPerPx;
-    const v = Math.max(50, Math.round((cursorMs - beforeMs) / 50) * 50);
-    frames[index].duration = v;
-    renderScrubber();
-    if (index === state.frameIndex) syncFrameDurationInput();
-  };
-  const up = () => {
-    handle.removeEventListener('pointermove', move);
-    handle.removeEventListener('pointerup', up);
-  };
-  handle.addEventListener('pointermove', move);
-  handle.addEventListener('pointerup', up);
+function renderFrameTimeline() {
+  const frame = activeFrame();
+  const dur = frame.duration || DEFAULT_FRAME_MS;
+  const clips = frame.clips || [];
+  // Ruler ticks every ~ sensible step.
+  ftRuler.innerHTML = '';
+  const step = dur <= 1200 ? 100 : dur <= 4000 ? 500 : 1000;
+  for (let ms = 0; ms <= dur + 1; ms += step) {
+    const tick = document.createElement('div');
+    tick.className = 'ft-tick';
+    tick.style.left = (ms / dur * 100) + '%';
+    tick.textContent = ms + 'ms';
+    ftRuler.appendChild(tick);
+  }
+  // Tracks.
+  ftTracks.innerHTML = '';
+  const { laneOf, laneCount } = layoutClipLanes(clips);
+  ftTracks.style.setProperty('--lanes', laneCount);
+  for (let i = 0; i < laneCount; i++) {
+    const lane = document.createElement('div');
+    lane.className = 'ft-lane';
+    ftTracks.appendChild(lane);
+  }
+  for (const clip of clips) {
+    const lane = ftTracks.children[laneOf.get(clip.id)];
+    const el = document.createElement('div');
+    el.className = 'ft-clip clip-' + clip.type + (clip.id === state.clipSelId ? ' selected' : '');
+    el.style.left = (clip.start / dur * 100) + '%';
+    el.style.width = Math.max(2, (clip.end - clip.start) / dur * 100) + '%';
+    el.textContent = clip.type + (clip.type === 'flow' ? ' \u2192' : '');
+    el.title = `${clip.type} on ${clip.shapeId} [${clip.start}-${clip.end}ms]`;
+    el.addEventListener('pointerdown', (ev) => startClipDrag(ev, clip, 'move'));
+    // Edge handles for trimming.
+    const l = document.createElement('div'); l.className = 'ft-clip-edge left';
+    l.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); startClipDrag(ev, clip, 'trim-l'); });
+    const r = document.createElement('div'); r.className = 'ft-clip-edge right';
+    r.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); startClipDrag(ev, clip, 'trim-r'); });
+    el.appendChild(l); el.appendChild(r);
+    lane.appendChild(el);
+  }
+  setPlayheadFraction(state.playheadT || 0);
 }
 
 function setPlayheadFraction(f) {
-  playhead.style.left = (f * 100) + '%';
+  state.playheadT = f;
+  ftPlayhead.style.left = (f * 100) + '%';
 }
 
-// Render the interpolated scene at a global time, without changing the model.
+// Drag a clip to move or trim it within the frame.
+function startClipDrag(ev, clip, mode) {
+  ev.preventDefault();
+  if (state.playing) return;
+  selectClip(clip.id);
+  const rect = ftTracks.getBoundingClientRect();
+  const dur = activeFrame().duration || DEFAULT_FRAME_MS;
+  const msPerPx = dur / rect.width;
+  const startX = ev.clientX;
+  const orig = { start: clip.start, end: clip.end };
+  ev.currentTarget.setPointerCapture?.(ev.pointerId);
+  pushHistory();
+  const onMove = (e) => {
+    const dMs = Math.round(((e.clientX - startX) * msPerPx) / 25) * 25;
+    if (mode === 'move') {
+      const span = orig.end - orig.start;
+      clip.start = Math.max(0, Math.min(dur - span, orig.start + dMs));
+      clip.end = clip.start + span;
+    } else if (mode === 'trim-l') {
+      clip.start = Math.max(0, Math.min(clip.end - 50, orig.start + dMs));
+    } else if (mode === 'trim-r') {
+      clip.end = Math.min(dur, Math.max(clip.start + 50, orig.end + dMs));
+    }
+    renderFrameTimeline();
+    renderAtTime(frameStartMs(state.frameIndex) + (state.playheadT || 0) * dur);
+    updateClipEditor();
+  };
+  const onUp = (e) => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+}
+
+function frameStartMs(index) {
+  let ms = 0;
+  for (let i = 0; i < index; i++) ms += state.board.frames[i].duration || DEFAULT_FRAME_MS;
+  return ms;
+}
+
+// Render the scene at a GLOBAL time.
 function renderAtTime(timeMs) {
   renderScene(renderer, state.board.frames, timeMs);
 }
 
-function scrubToClientX(clientX) {
-  const rect = scrubber.getBoundingClientRect();
+// Scrub by clicking/dragging on the ruler or tracks (current frame only).
+function scrubFrameAt(clientX) {
+  const rect = ftTracks.getBoundingClientRect();
   const f = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  const total = timelineTotal(state.board.frames);
-  const timeMs = f * total;
+  const dur = activeFrame().duration || DEFAULT_FRAME_MS;
   setPlayheadFraction(f);
-  renderAtTime(timeMs);
-  // Track the segment under the playhead without rebuilding the strip DOM
-  // mid-drag (that would thrash layout and can interrupt pointer capture).
-  const { segIndex } = resolveTime(state.board.frames, timeMs);
-  state.frameIndex = segIndex;
+  renderAtTime(frameStartMs(state.frameIndex) + f * dur);
 }
 
-scrubber.addEventListener('pointerdown', (e) => {
-  if (state.playing) return;
-  e.preventDefault();
-  state.scrubbing = true;
-  state.savedCamera = { ...renderer.camera };
-  selectShape(null);
-  scrubber.setPointerCapture(e.pointerId);
-  scrubToClientX(e.clientX);
-});
-scrubber.addEventListener('pointermove', (e) => {
-  if (state.scrubbing) scrubToClientX(e.clientX);
-});
-function endScrub() {
-  if (!state.scrubbing) return;
-  state.scrubbing = false;
-  // Restore the editor's manual pan/zoom and refresh UI to the landed frame.
-  if (state.savedCamera) renderer.camera = state.savedCamera;
-  renderFramesStrip();
-  syncFrameDurationInput();
-  draw();
+for (const scrubEl of [ftRuler, ftTracks]) {
+  scrubEl.addEventListener('pointerdown', (e) => {
+    if (state.playing) return;
+    if (e.target.closest('.ft-clip')) return; // clip drag handles it
+    state.scrubbing = true;
+    state.savedCamera = { ...renderer.camera };
+    scrubEl.setPointerCapture(e.pointerId);
+    scrubFrameAt(e.clientX);
+  });
+  scrubEl.addEventListener('pointermove', (e) => { if (state.scrubbing) scrubFrameAt(e.clientX); });
+  const end = () => {
+    if (!state.scrubbing) return;
+    state.scrubbing = false;
+    if (state.savedCamera) renderer.camera = state.savedCamera;
+    setPlayheadFraction(0);
+    draw();
+  };
+  scrubEl.addEventListener('pointerup', end);
+  scrubEl.addEventListener('pointercancel', end);
 }
-scrubber.addEventListener('pointerup', endScrub);
-scrubber.addEventListener('pointercancel', endScrub);
 
 /* ---------- Playback ---------- */
-// Uses shared playback.js so live playback, scrubbing, and GIF export agree.
 
 const btnPlay = document.getElementById('btn-play');
+const btnPlayFrame = document.getElementById('btn-play-frame');
 btnPlay.addEventListener('click', () => {
   if (state.playing) { stopPlayback(); return; }
-  if (state.board.frames.length < 2) return;
-  startPlayback();
+  startPlayback('all');
+});
+btnPlayFrame.addEventListener('click', () => {
+  if (state.playing) { stopPlayback(); return; }
+  startPlayback('frame');
 });
 
 let playStart = 0;
+let playRange = { from: 0, to: 0, mode: 'all' };
 
-function startPlayback() {
+function startPlayback(mode) {
+  const frames = state.board.frames;
+  if (mode === 'frame') {
+    playRange = { from: frameStartMs(state.frameIndex),
+      to: frameStartMs(state.frameIndex) + (activeFrame().duration || DEFAULT_FRAME_MS), mode };
+  } else {
+    playRange = { from: 0, to: timelineTotal(frames), mode };
+  }
   state.playing = true;
   state.savedCamera = { ...renderer.camera };
   selectShape(null);
-  btnPlay.textContent = '■ Stop';
+  btnPlay.textContent = mode === 'all' ? '\u25a0 Stop' : '\u25b6 Play';
+  btnPlayFrame.textContent = mode === 'frame' ? '\u25a0 Stop' : '\u25b6 Frame';
   playStart = performance.now();
   requestAnimationFrame(playTick);
 }
 
 function stopPlayback() {
   state.playing = false;
-  btnPlay.textContent = '▶ Play';
+  btnPlay.textContent = '\u25b6 Play';
+  btnPlayFrame.textContent = '\u25b6 Frame';
   setPlayheadFraction(0);
-  // Restore the editor's manual pan/zoom.
   if (state.savedCamera) renderer.camera = state.savedCamera;
+  renderFramesRow();
+  renderFrameTimeline();
   draw();
 }
 
 function playTick(now) {
   if (!state.playing) return;
-  const frames = state.board.frames;
-  const total = timelineTotal(frames);
-  let t = now - playStart;
-  if (t >= total) { renderAtTime(total); stopPlayback(); return; }
+  const t = playRange.from + (now - playStart);
+  if (t >= playRange.to) { renderAtTime(playRange.to - 1); stopPlayback(); return; }
   renderAtTime(t);
-  setPlayheadFraction(total > 0 ? t / total : 0);
+  // Keep frames-row highlight + local playhead in sync.
+  const { frameIndex, localT } = resolveTime(state.board.frames, t);
+  if (frameIndex !== state.frameIndex) {
+    state.frameIndex = frameIndex;
+    renderFramesRow();
+    renderFrameTimeline();
+    syncFrameDurationInput();
+  }
+  setPlayheadFraction(localT);
   requestAnimationFrame(playTick);
 }
 
@@ -1269,9 +1367,10 @@ document.getElementById('btn-create-project').addEventListener('click', () => {
 
 const propsPanel = document.getElementById('properties');
 const propEmpty = propsPanel.querySelector('.prop-empty');
-const propFlow = document.getElementById('prop-flow');
+const propArrow = document.getElementById('prop-arrow');
 const propShape = document.getElementById('prop-shape');
-const flowFields = document.getElementById('flow-fields');
+const propAnim = document.getElementById('prop-anim');
+const propEffects = document.getElementById('prop-effects');
 const shapeFill = document.getElementById('shape-fill');
 const shapeFillNone = document.getElementById('shape-fill-none');
 const shapeStroke = document.getElementById('shape-stroke');
@@ -1279,23 +1378,55 @@ const shapeTextMode = document.getElementById('shape-textmode');
 const el = {
   curve: document.getElementById('arrow-curve'),
   curveVal: document.getElementById('arrow-curve-val'),
-  enabled: document.getElementById('flow-enabled'),
-  kind: document.getElementById('flow-kind'),
-  text: document.getElementById('flow-text'),
-  textRow: document.getElementById('flow-text-row'),
-  color: document.getElementById('flow-color'),
-  size: document.getElementById('flow-size'),
-  sizeVal: document.getElementById('flow-size-val'),
-  start: document.getElementById('flow-start'),
-  startVal: document.getElementById('flow-start-val'),
-  duration: document.getElementById('flow-duration'),
-  durationVal: document.getElementById('flow-duration-val'),
-  loop: document.getElementById('flow-loop'),
+  animEnabled: document.getElementById('anim-enabled'),
+  animFields: document.getElementById('anim-fields'),
+  animCurve: document.getElementById('anim-curve'),
+  animSetEnd: document.getElementById('anim-set-end'),
+  animClearEnd: document.getElementById('anim-clear-end'),
+  animStatus: document.getElementById('anim-status'),
+  addFlow: document.getElementById('add-flow'),
+  addFade: document.getElementById('add-fade'),
+  clipEditor: document.getElementById('clip-editor'),
+  clipTitle: document.getElementById('clip-title'),
+  clipFlow: document.getElementById('clip-flow-fields'),
+  clipFade: document.getElementById('clip-fade-fields'),
+  clipKind: document.getElementById('clip-kind'),
+  clipText: document.getElementById('clip-text'),
+  clipTextRow: document.getElementById('clip-text-row'),
+  clipColor: document.getElementById('clip-color'),
+  clipSize: document.getElementById('clip-size'),
+  clipSizeVal: document.getElementById('clip-size-val'),
+  clipLoop: document.getElementById('clip-loop'),
+  clipFadeFrom: document.getElementById('clip-fade-from'),
+  clipFadeFromVal: document.getElementById('clip-fade-from-val'),
+  clipFadeTo: document.getElementById('clip-fade-to'),
+  clipFadeToVal: document.getElementById('clip-fade-to-val'),
+  clipDelete: document.getElementById('clip-delete'),
 };
 
 function selectedShape() {
   if (!state.selectedId) return null;
   return activeFrame().shapes.find((s) => s.id === state.selectedId) || null;
+}
+
+function selectedClip() {
+  if (!state.clipSelId) return null;
+  return (activeFrame().clips || []).find((c) => c.id === state.clipSelId) || null;
+}
+
+function selectClip(id) {
+  state.clipSelId = id;
+  const clip = selectedClip();
+  if (clip) selectShapeNoClipClear(clip.shapeId);
+  renderFrameTimeline();
+  updatePropertiesPanel();
+  draw();
+}
+
+// Select a shape without clearing the current clip selection.
+function selectShapeNoClipClear(id) {
+  state.selectedId = id;
+  state.selectedIds.clear();
 }
 
 function updatePropertiesPanel() {
@@ -1308,71 +1439,153 @@ function updatePropertiesPanel() {
   const isArrow = shape.type === 'arrow';
   const hasColors = shape.type === 'note' || shape.type === 'rect' || shape.type === 'ellipse';
 
-  propFlow.classList.toggle('hidden', !isArrow);
+  propArrow.classList.toggle('hidden', !isArrow);
   propShape.classList.toggle('hidden', !hasColors);
-  // "Select a shape" only when we have no specific editor to show.
-  propEmpty.classList.toggle('hidden', isArrow || hasColors);
+  propAnim.classList.remove('hidden');     // all shapes can tween
+  propEffects.classList.remove('hidden');  // all shapes can take effects
+  propEmpty.classList.add('hidden');
 
   if (hasColors) {
     shapeFill.value = normalizeColor(shape.fill, '#cccccc');
     shapeStroke.value = normalizeColor(shape.stroke, '#333333');
     shapeTextMode.value = shape.textMode || 'plain';
   }
-  if (!isArrow) return;
+  if (isArrow) {
+    el.curve.value = shape.curve || 0;
+    el.curveVal.textContent = Math.round(shape.curve || 0);
+  }
 
-  const f = shape.flow;
-  el.curve.value = shape.curve || 0;
-  el.curveVal.textContent = Math.round(shape.curve || 0);
-  el.enabled.checked = !!f.enabled;
-  el.kind.value = f.kind;
-  el.text.value = f.text || '';
-  el.color.value = f.color;
-  el.size.value = f.size;
-  el.sizeVal.textContent = f.size;
-  el.start.value = f.start;
-  el.startVal.textContent = f.start.toFixed(2);
-  el.duration.value = f.duration;
-  el.durationVal.textContent = f.duration.toFixed(2);
-  el.loop.checked = !!f.loop;
-  el.textRow.style.display = f.kind === 'text' ? '' : 'none';
-  flowFields.classList.toggle('disabled', !f.enabled);
+  // Animate (tween) section.
+  const anim = shape.anim || { enabled: false, curve: 'easeInOut', end: {} };
+  el.animEnabled.checked = !!anim.enabled;
+  el.animCurve.value = anim.curve || 'easeInOut';
+  el.animFields.classList.toggle('disabled', !anim.enabled);
+  const endKeys = Object.keys(anim.end || {});
+  el.animStatus.textContent = endKeys.length
+    ? 'End state set (' + endKeys.join(', ') + ')'
+    : 'No end state yet — move/resize the shape, then “Set end = current”.';
+
+  // Effects: flow only for arrows.
+  el.addFlow.style.display = isArrow ? '' : 'none';
+  updateClipEditor();
 }
 
-// Preview the flow marker on the static editor view at its mid-travel point.
-function previewFlow() {
+/* ---------- Per-shape tween (anim) ---------- */
+
+el.animEnabled.addEventListener('change', () => {
+  const s = selectedShape(); if (!s) return;
+  pushHistory();
+  s.anim.enabled = el.animEnabled.checked;
+  updatePropertiesPanel();
   draw();
-  const shape = selectedShape();
-  if (shape && shape.type === 'arrow' && shape.flow.enabled) {
-    drawFlowMarker(renderer.ctx, shape, 0.5,
-      (wx, wy) => renderer.worldToScreen(wx, wy), renderer.camera.scale);
+});
+el.animCurve.addEventListener('change', () => {
+  const s = selectedShape(); if (!s) return;
+  pushHistory();
+  s.anim.curve = el.animCurve.value;
+});
+el.animSetEnd.addEventListener('click', () => {
+  const s = selectedShape(); if (!s) return;
+  pushHistory();
+  // Record current animatable fields as the end state.
+  s.anim.end = {};
+  for (const k of ANIMATABLE) if (typeof s[k] === 'number') s.anim.end[k] = s[k];
+  s.anim.enabled = true;
+  updatePropertiesPanel();
+  flash('End state captured');
+});
+el.animClearEnd.addEventListener('click', () => {
+  const s = selectedShape(); if (!s) return;
+  pushHistory();
+  s.anim.end = {};
+  updatePropertiesPanel();
+  draw();
+});
+
+/* ---------- Effects (clips) ---------- */
+
+el.addFlow.addEventListener('click', () => addClip('flow'));
+el.addFade.addEventListener('click', () => addClip('fade'));
+
+function addClip(type) {
+  const s = selectedShape(); if (!s) return;
+  if (type === 'flow' && s.type !== 'arrow') { flash('Flow is for arrows'); return; }
+  pushHistory();
+  const dur = activeFrame().duration || DEFAULT_FRAME_MS;
+  const clip = createClip(type, s.id, 0, dur);
+  activeFrame().clips.push(clip);
+  state.clipSelId = clip.id;
+  renderFrameTimeline();
+  updatePropertiesPanel();
+  draw();
+}
+
+function updateClipEditor() {
+  const clip = selectedClip();
+  if (!clip) { el.clipEditor.classList.add('hidden'); return; }
+  el.clipEditor.classList.remove('hidden');
+  el.clipTitle.textContent = clip.type + ' clip';
+  el.clipFlow.classList.toggle('hidden', clip.type !== 'flow');
+  el.clipFade.classList.toggle('hidden', clip.type !== 'fade');
+  if (clip.type === 'flow') {
+    el.clipKind.value = clip.params.kind;
+    el.clipText.value = clip.params.text || '';
+    el.clipColor.value = clip.params.color;
+    el.clipSize.value = clip.params.size;
+    el.clipSizeVal.textContent = clip.params.size;
+    el.clipLoop.checked = !!clip.params.loop;
+    el.clipTextRow.style.display = clip.params.kind === 'text' ? '' : 'none';
+  } else if (clip.type === 'fade') {
+    el.clipFadeFrom.value = clip.params.from;
+    el.clipFadeFromVal.textContent = (+clip.params.from).toFixed(2);
+    el.clipFadeTo.value = clip.params.to;
+    el.clipFadeToVal.textContent = (+clip.params.to).toFixed(2);
   }
 }
 
-function bindFlowControl(control, apply, redraw = true) {
-  // One undo entry per edit: snapshot before the first `input` of an
-  // interaction (flag resets on `change`, which fires at interaction end).
+// Bind a clip-param control: snapshot once per interaction, live-apply.
+function bindClipControl(control, apply) {
   let snapped = false;
   control.addEventListener('change', () => { snapped = false; });
   control.addEventListener('input', () => {
-    const shape = selectedShape();
-    if (!shape || shape.type !== 'arrow') return;
+    const clip = selectedClip(); if (!clip) return;
     if (!snapped) { pushHistory(); snapped = true; }
-    apply(shape.flow);
-    updatePropertiesPanel();
-    if (redraw) previewFlow();
+    apply(clip);
+    updateClipEditor();
+    previewClip(clip);
   });
 }
+bindClipControl(el.clipKind, (c) => { c.params.kind = el.clipKind.value; });
+bindClipControl(el.clipText, (c) => { c.params.text = el.clipText.value; });
+bindClipControl(el.clipColor, (c) => { c.params.color = el.clipColor.value; });
+bindClipControl(el.clipSize, (c) => { c.params.size = Number(el.clipSize.value); });
+bindClipControl(el.clipLoop, (c) => { c.params.loop = el.clipLoop.checked; });
+bindClipControl(el.clipFadeFrom, (c) => { c.params.from = Number(el.clipFadeFrom.value); });
+bindClipControl(el.clipFadeTo, (c) => { c.params.to = Number(el.clipFadeTo.value); });
 
-bindFlowControl(el.enabled, (f) => { f.enabled = el.enabled.checked; });
-bindFlowControl(el.kind, (f) => { f.kind = el.kind.value; });
-bindFlowControl(el.text, (f) => { f.text = el.text.value; });
-bindFlowControl(el.color, (f) => { f.color = el.color.value; });
-bindFlowControl(el.size, (f) => { f.size = Number(el.size.value); });
-bindFlowControl(el.start, (f) => { f.start = Number(el.start.value); });
-bindFlowControl(el.duration, (f) => { f.duration = Number(el.duration.value); });
-bindFlowControl(el.loop, (f) => { f.loop = el.loop.checked; });
+el.clipDelete.addEventListener('click', () => {
+  const clip = selectedClip(); if (!clip) return;
+  pushHistory();
+  const f = activeFrame();
+  f.clips = f.clips.filter((c) => c.id !== clip.id);
+  state.clipSelId = null;
+  renderFrameTimeline();
+  updatePropertiesPanel();
+  draw();
+});
 
-// Curve is a property of the arrow itself, not its flow.
+// Preview a clip at the middle of its window on the static canvas.
+function previewClip(clip) {
+  draw();
+  const mid = (clip.start + clip.end) / 2;
+  const shape = activeFrame().shapes.find((s) => s.id === clip.shapeId);
+  if (clip.type === 'flow' && shape && shape.type === 'arrow') {
+    drawFlowMarker(renderer.ctx, shape, 0.5,
+      (wx, wy) => renderer.worldToScreen(wx, wy), renderer.camera.scale, clip.params);
+  }
+}
+
+// Curve is a property of the arrow itself (its base/start shape).
 let curveSnapped = false;
 el.curve.addEventListener('change', () => { curveSnapped = false; });
 el.curve.addEventListener('input', () => {
@@ -1399,7 +1612,7 @@ shapeFill.addEventListener('input', () => {
   if (!fillSnapped) { pushHistory(); fillSnapped = true; }
   shape.fill = shapeFill.value;
   draw();
-  renderFrameThumb(state.frameIndex);
+  renderFrameTimeline();
 });
 shapeStroke.addEventListener('change', () => { strokeSnapped = false; });
 shapeStroke.addEventListener('input', () => {
@@ -1408,7 +1621,7 @@ shapeStroke.addEventListener('input', () => {
   if (!strokeSnapped) { pushHistory(); strokeSnapped = true; }
   shape.stroke = shapeStroke.value;
   draw();
-  renderFrameThumb(state.frameIndex);
+  renderFrameTimeline();
 });
 shapeFillNone.addEventListener('click', () => {
   const shape = selectedShape();
@@ -1416,7 +1629,7 @@ shapeFillNone.addEventListener('click', () => {
   pushHistory();
   shape.fill = 'transparent';
   draw();
-  renderFrameThumb(state.frameIndex);
+  renderFrameTimeline();
 });
 
 shapeTextMode.addEventListener('change', () => {
@@ -1425,7 +1638,7 @@ shapeTextMode.addEventListener('change', () => {
   pushHistory();
   shape.textMode = shapeTextMode.value;
   draw();
-  renderFrameThumb(state.frameIndex);
+  renderFrameTimeline();
 });
 
 /* ---------- GIF export ---------- */
@@ -1463,6 +1676,37 @@ document.getElementById('btn-export-gif').addEventListener('click', async () => 
     downloadBlob(blob, name + '.gif');
     exportStatus.textContent = 'Done — download started.';
     setTimeout(() => exportOverlay.classList.add('hidden'), 800);
+  } catch (err) {
+    exportStatus.textContent = 'Export failed: ' + err.message;
+    setTimeout(() => exportOverlay.classList.add('hidden'), 2500);
+  }
+});
+
+// MP4/WebM video export (records the timeline in real time).
+document.getElementById('btn-export-mp4').addEventListener('click', async () => {
+  if (state.playing) stopPlayback();
+  if (!videoSupported()) { flash('Video export not supported here'); return; }
+  exportOverlay.classList.remove('hidden');
+  exportBar.style.width = '0%';
+  exportStatus.textContent = 'Recording…';
+  try {
+    const r0 = frameRegion(state.board.frames[0]);
+    const maxSide = 1000;
+    const aspect = r0.w / r0.h;
+    let w, h;
+    if (aspect >= 1) { w = maxSide; h = Math.round(maxSide / aspect); }
+    else { h = maxSide; w = Math.round(maxSide * aspect); }
+    const { blob, ext } = await exportVideo(state.board, {
+      width: w, height: h, fps: 30,
+      onProgress: ({ value }) => {
+        exportBar.style.width = (value * 100).toFixed(0) + '%';
+        exportStatus.textContent = 'Recording… ' + Math.round(value * 100) + '%';
+      },
+    });
+    const name = (state.board.name || 'animpad').replace(/[^a-z0-9_-]+/gi, '_');
+    downloadBlob(blob, name + '.' + ext);
+    exportStatus.textContent = 'Done — ' + ext.toUpperCase() + ' download started.';
+    setTimeout(() => exportOverlay.classList.add('hidden'), 1000);
   } catch (err) {
     exportStatus.textContent = 'Export failed: ' + err.message;
     setTimeout(() => exportOverlay.classList.add('hidden'), 2500);

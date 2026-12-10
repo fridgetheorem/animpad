@@ -1,6 +1,16 @@
 // Data model for animpad boards.
-// A board has frames; each frame holds shapes in world coordinates.
-// Shapes are plain objects so they serialize to JSON cleanly.
+//
+// A board has frames. Each frame is a SELF-CONTAINED whiteboard with its own
+// local timeline (0 .. frame.duration ms). Frames do not tween into each
+// other; they only relate through duplication.
+//
+// Animation within a frame comes from two places:
+//   1. Per-shape start->end tween. A shape's base fields are its START state;
+//      shape.anim.end holds property overrides for its END state. The shape
+//      interpolates base->end across the frame using shape.anim.curve.
+//   2. Effect clips on the frame timeline (frame.clips). A clip applies an
+//      effect (e.g. 'flow') to a shape over [start,end] ms. Clips are laid out
+//      on shared tracks in the UI. The clip `type` is extensible.
 
 export const DEFAULT_FRAME_MS = 900;
 export const DEFAULT_MARGIN = 60;
@@ -8,6 +18,9 @@ export const DEFAULT_MARGIN = 60;
 export function uid() {
   return 'id-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 }
+
+// Fields that a shape's end-state may override for tweening.
+export const ANIMATABLE = ['x', 'y', 'w', 'h', 'x2', 'y2', 'curve'];
 
 export function createShape(type, props = {}) {
   const base = {
@@ -21,35 +34,51 @@ export function createShape(type, props = {}) {
     textMode: 'plain',   // 'plain' | 'markdown'
     fill: defaultFill(type),
     stroke: '#333333',
-    // arrow uses x,y (start) and x2,y2 (end)
-    x2: 0,
+    x2: 0,               // arrow end point
     y2: 0,
-    // arrow curvature: signed perpendicular offset of the bezier control
-    // point from the chord midpoint, in world units. 0 = straight line.
-    curve: 0,
-    // arrow endpoint bindings: when set, the endpoint tracks a shape's anchor.
-    // { shapeId, anchor } where anchor is 'c'|'n'|'e'|'s'|'w'. null = free.
+    curve: 0,            // arrow curvature
     startBind: type === 'arrow' ? null : undefined,
     endBind: type === 'arrow' ? null : undefined,
-    // image shapes carry a data URL in `src`.
     src: type === 'image' ? '' : undefined,
-    // flow: optional marker that travels along an arrow during playback.
-    flow: type === 'arrow' ? defaultFlow() : null,
+    // Per-frame start->end tween for this shape.
+    anim: defaultAnim(),
   };
   return { ...base, ...props };
 }
 
-export function defaultFlow() {
-  return {
-    enabled: false,
-    kind: 'dot',      // 'dot' | 'pulse' | 'text'
-    text: '',         // used when kind === 'text'
-    color: '#e5484d',
-    size: 10,         // radius for dot/pulse, font px for text
-    start: 0,         // fraction of a frame's duration to begin (0..1)
-    duration: 1,      // fraction of a frame's duration the travel takes (0..1)
-    loop: false,      // repeat within the frame while it is shown
-  };
+// Shape start->end tween. end = { field: value } overrides applied at t=1.
+export function defaultAnim() {
+  return { enabled: false, curve: 'easeInOut', end: {} };
+}
+
+// Available tween curves, keyed by name. Each maps t in [0,1] -> eased t.
+export const CURVES = {
+  linear: (t) => t,
+  easeIn: (t) => t * t,
+  easeOut: (t) => 1 - (1 - t) * (1 - t),
+  easeInOut: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
+};
+
+export function applyCurve(name, t) {
+  const fn = CURVES[name] || CURVES.easeInOut;
+  return fn(Math.max(0, Math.min(1, t)));
+}
+
+// An effect clip on a frame's timeline. type is extensible; params holds the
+// effect-specific config. Times are ms within the frame.
+export function createClip(type, shapeId, start, end, params = {}) {
+  return { id: uid(), type, shapeId, start, end, params: { ...clipDefaults(type), ...params } };
+}
+
+export function clipDefaults(type) {
+  switch (type) {
+    case 'flow':
+      return { kind: 'dot', text: '', color: '#e5484d', size: 10, loop: false };
+    case 'fade':
+      return { from: 0, to: 1 }; // opacity from->to
+    default:
+      return {};
+  }
 }
 
 function defaultFill(type) {
@@ -66,10 +95,10 @@ export function createFrame(name) {
     id: uid(),
     name: name || 'Frame',
     shapes: [],
+    clips: [],              // effect clips on this frame's timeline
     duration: DEFAULT_FRAME_MS,
-    // Output region in world coords. null = auto-fit this frame's content.
     region: null,
-    margin: DEFAULT_MARGIN, // used by auto-fit
+    margin: DEFAULT_MARGIN,
   };
 }
 
@@ -83,26 +112,40 @@ export function createBoard(name) {
   };
 }
 
-// Bring older/partial saved boards up to the current shape. Mutates and returns.
+// Bring older/partial saved boards up to the current shape. Mutates & returns.
 export function normalizeBoard(board) {
   if (!board.frames || !board.frames.length) board.frames = [createFrame('Frame 1')];
   for (const frame of board.frames) {
     if (typeof frame.duration !== 'number') frame.duration = DEFAULT_FRAME_MS;
     if (!Array.isArray(frame.shapes)) frame.shapes = [];
+    if (!Array.isArray(frame.clips)) frame.clips = [];
     if (frame.region === undefined) frame.region = null;
     if (typeof frame.margin !== 'number') frame.margin = DEFAULT_MARGIN;
     for (const s of frame.shapes) {
-      if (s.type === 'arrow' && !s.flow) s.flow = defaultFlow();
       if (s.type === 'arrow' && typeof s.curve !== 'number') s.curve = 0;
       if (s.type === 'arrow' && s.startBind === undefined) s.startBind = null;
       if (s.type === 'arrow' && s.endBind === undefined) s.endBind = null;
-      // Break any shared nested-object references from the old shallow-clone
-      // bug so each frame's shape owns its own flow/bindings.
-      if (s.flow) s.flow = structuredClone(s.flow);
       if (s.startBind) s.startBind = structuredClone(s.startBind);
       if (s.endBind) s.endBind = structuredClone(s.endBind);
-      // Text rendering mode: 'plain' (default) or 'markdown'.
       if (s.textMode === undefined) s.textMode = 'plain';
+      if (!s.anim) s.anim = defaultAnim();
+
+      // Migrate the legacy per-shape flow object into a frame clip.
+      if (s.flow) {
+        if (s.flow.enabled) {
+          const dur = frame.duration;
+          frame.clips.push(createClip('flow', s.id,
+            Math.round((s.flow.start || 0) * dur),
+            Math.round(Math.min(1, (s.flow.start || 0) + (s.flow.duration || 1)) * dur),
+            { kind: s.flow.kind, text: s.flow.text, color: s.flow.color,
+              size: s.flow.size, loop: s.flow.loop }));
+        }
+        delete s.flow;
+      }
+    }
+    for (const c of frame.clips) {
+      if (!c.id) c.id = uid();
+      if (!c.params) c.params = clipDefaults(c.type);
     }
   }
   return board;
