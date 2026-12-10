@@ -169,10 +169,10 @@ html, body {
   inset: 6px 0;
   display: flex;
   border-radius: 4px;
-  overflow: hidden;
   background: var(--panel-2);
 }
 .seg {
+  position: relative;
   border-right: 1px solid var(--border);
   height: 100%;
   display: flex;
@@ -181,26 +181,29 @@ html, body {
   font-size: 9px;
   color: var(--text-dim);
   user-select: none;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .seg:last-child { border-right: none; }
 .seg-handle {
   position: absolute;
   top: 0;
   bottom: 0;
+  right: 0;
   width: 10px;
-  margin-left: -5px;
   cursor: ew-resize;
   z-index: 5;
+  overflow: visible;
 }
 .seg-handle::after {
   content: '';
   position: absolute;
-  left: 4px;
+  right: 3px;
   top: 2px;
   bottom: 2px;
-  width: 2px;
+  width: 3px;
   background: var(--text-dim);
-  border-radius: 1px;
+  border-radius: 2px;
 }
 .seg-handle:hover::after { background: var(--accent); }
 #playhead {

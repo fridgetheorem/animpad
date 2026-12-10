@@ -17,6 +17,7 @@ const state = {
   frameIndex: 0,
   tool: 'select',
   selectedId: null,
+  selectedIds: new Set(),  // multi-selection from the marquee tool
   // interaction
   drag: null,          // { mode, ... } active pointer interaction
   playing: false,
@@ -35,6 +36,7 @@ function loadBoardIntoState(board) {
   state.board = normalizeBoard(board);
   state.frameIndex = 0;
   state.selectedId = null;
+  state.selectedIds.clear();
   document.getElementById('project-name').textContent = board.name;
   renderFramesStrip();
   renderScrubber();
@@ -83,6 +85,7 @@ function applySnapshot(snap) {
   state.board = snap.board;
   state.frameIndex = Math.min(snap.frameIndex, state.board.frames.length - 1);
   state.selectedId = snap.selectedId;
+  state.selectedIds.clear();
   renderFramesStrip();
   renderScrubber();
   syncFrameDurationInput();
@@ -122,8 +125,30 @@ function draw() {
     const sel = frame.shapes.find((s) => s.id === state.selectedId);
     if (sel) renderer.drawSelection(sel);
   }
+  // Highlight marquee multi-selection.
+  if (state.selectedIds.size) {
+    for (const s of frame.shapes) {
+      if (state.selectedIds.has(s.id)) drawMultiHighlight(s);
+    }
+  }
   document.getElementById('zoom-indicator').textContent =
     Math.round(renderer.camera.scale * 100) + '%';
+}
+
+// A filled accent outline around a marquee-selected shape.
+function drawMultiHighlight(s) {
+  const b = shapeBounds(s);
+  const p = renderer.worldToScreen(b.x, b.y);
+  const w = b.w * renderer.camera.scale;
+  const h = b.h * renderer.camera.scale;
+  const ctx = renderer.ctx;
+  ctx.save();
+  ctx.strokeStyle = '#5b8cff';
+  ctx.fillStyle = 'rgba(91,140,255,0.15)';
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(p.x - 2, p.y - 2, w + 4, h + 4);
+  ctx.strokeRect(p.x - 2, p.y - 2, w + 4, h + 4);
+  ctx.restore();
 }
 
 // Draw anchor dots on all box-like shapes (snap targets for arrow ends),
@@ -184,6 +209,7 @@ function drawRegionOverlay(frame) {
 // Centralized selection setter so the properties panel stays in sync.
 function selectShape(id) {
   state.selectedId = id;
+  state.selectedIds.clear();
   updatePropertiesPanel();
 }
 
@@ -283,6 +309,7 @@ function cursorForHandle(kind) {
 // not mid-drag). Handles take priority, then a movable shape body.
 function updateHoverCursor(wx, wy) {
   if (state.settingRegion) { canvas.style.cursor = 'crosshair'; return; }
+  if (state.tool === 'marquee') { canvas.style.cursor = 'crosshair'; return; }
   if (state.tool !== 'select') { canvas.style.cursor = 'default'; return; }
   const handle = handleAt(selectedShape(), wx, wy);
   if (handle) { canvas.style.cursor = cursorForHandle(handle.kind); return; }
@@ -294,19 +321,49 @@ function updateHoverCursor(wx, wy) {
 function setTool(tool) {
   if (tool === 'delete') { deleteSelection(); return; }
   state.tool = tool;
+  // Leaving the marquee tool clears any multi-selection.
+  if (tool !== 'marquee' && state.selectedIds.size) {
+    state.selectedIds.clear();
+    draw();
+  }
   document.querySelectorAll('.tool').forEach((el) => {
     el.classList.toggle('active', el.dataset.tool === tool);
   });
 }
 
 function deleteSelection() {
-  if (!state.selectedId) return;
+  const ids = new Set(state.selectedIds);
+  if (state.selectedId) ids.add(state.selectedId);
+  if (!ids.size) return;
   pushHistory();
   const frame = activeFrame();
-  frame.shapes = frame.shapes.filter((s) => s.id !== state.selectedId);
-  selectShape(null);
+  frame.shapes = frame.shapes.filter((s) => !ids.has(s.id));
+  state.selectedId = null;
+  state.selectedIds.clear();
+  updatePropertiesPanel();
   draw();
   renderFrameThumb(state.frameIndex);
+}
+
+// True if two world-space rectangles overlap.
+function rectsIntersect(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// Draw the marquee rectangle on the overlay while dragging.
+function drawMarquee(rect) {
+  const p = renderer.worldToScreen(rect.x, rect.y);
+  const w = rect.w * renderer.camera.scale;
+  const h = rect.h * renderer.camera.scale;
+  const ctx = renderer.ctx;
+  ctx.save();
+  ctx.fillStyle = 'rgba(91,140,255,0.12)';
+  ctx.strokeStyle = '#5b8cff';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  ctx.fillRect(p.x, p.y, w, h);
+  ctx.strokeRect(p.x, p.y, w, h);
+  ctx.restore();
 }
 
 /* ---------- Pointer input ---------- */
@@ -331,6 +388,17 @@ canvas.addEventListener('pointerdown', (e) => {
   // Region-draw mode: drag a rectangle to set this frame's output region.
   if (state.settingRegion) {
     state.drag = { mode: 'draw-region', startX: world.x, startY: world.y };
+    return;
+  }
+
+  // Marquee (region select): drag a box to select all shapes inside it.
+  if (state.tool === 'marquee') {
+    state.selectedId = null;
+    state.selectedIds.clear();
+    updatePropertiesPanel();
+    state.drag = { mode: 'marquee', startX: world.x, startY: world.y,
+      rect: { x: world.x, y: world.y, w: 0, h: 0 } };
+    draw();
     return;
   }
 
@@ -459,12 +527,36 @@ canvas.addEventListener('pointermove', (e) => {
     };
     draw();
     drawPendingRegion(d.region);
+  } else if (d.mode === 'marquee') {
+    d.rect = {
+      x: Math.min(d.startX, world.x),
+      y: Math.min(d.startY, world.y),
+      w: Math.abs(world.x - d.startX),
+      h: Math.abs(world.y - d.startY),
+    };
+    // Select every shape whose bounds intersect the marquee.
+    state.selectedIds.clear();
+    for (const s of activeFrame().shapes) {
+      if (rectsIntersect(d.rect, shapeBounds(s))) state.selectedIds.add(s.id);
+    }
+    draw();
+    drawMarquee(d.rect);
   }
 });
 
 canvas.addEventListener('pointerup', (e) => {
   if (!state.drag) return;
   const d = state.drag;
+
+  // Finish a marquee selection: keep the selected set, stay on the tool.
+  if (d.mode === 'marquee') {
+    state.drag = null;
+    draw();
+    flash(state.selectedIds.size
+      ? `${state.selectedIds.size} selected — press Delete to remove`
+      : '');
+    return;
+  }
 
   // Finish setting an output region.
   if (d.mode === 'draw-region') {
@@ -585,7 +677,7 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape' && state.settingRegion) { exitRegionMode(); draw(); return; }
-  const map = { v: 'select', n: 'note', r: 'rect', o: 'ellipse', t: 'text', a: 'arrow' };
+  const map = { v: 'select', m: 'marquee', n: 'note', r: 'rect', o: 'ellipse', t: 'text', a: 'arrow' };
   if (map[e.key.toLowerCase()]) setTool(map[e.key.toLowerCase()]);
   if (e.key === 'Delete' || e.key === 'Backspace') deleteSelection();
 });
@@ -881,38 +973,27 @@ const playhead = document.getElementById('playhead');
 function renderScrubber() {
   const frames = state.board.frames;
   scrubTrack.innerHTML = '';
-  // Remove any boundary handles from a previous render.
-  scrubber.querySelectorAll('.seg-handle').forEach((h) => h.remove());
-  if (frames.length < 2) {
+  // Display total includes every frame's duration (the last frame shows as a
+  // hold block) so each frame has a visible, resizable segment. This is a
+  // display measure; playback timing still uses timelineTotal().
+  const displayTotal = frames.reduce((a, f) => a + (f.duration || DEFAULT_FRAME_MS), 0) || 1;
+  frames.forEach((frame, i) => {
     const seg = document.createElement('div');
     seg.className = 'seg';
-    seg.style.width = '100%';
-    seg.textContent = frames[0] ? (frames[0].duration || DEFAULT_FRAME_MS) + 'ms' : '';
+    const dur = frame.duration || DEFAULT_FRAME_MS;
+    seg.style.width = (dur / displayTotal * 100) + '%';
+    seg.textContent = frame.name + ' \u00b7 ' + dur + 'ms';
+    seg.title = frame.name + ': ' + dur + 'ms (drag the right edge to resize)';
+    // Resize handle on every segment's right edge except the last.
+    if (i < frames.length - 1) {
+      const handle = document.createElement('div');
+      handle.className = 'seg-handle';
+      handle.title = 'Drag to change this frame\u2019s length';
+      handle.addEventListener('pointerdown', (ev) => startDurationDrag(ev, i));
+      seg.appendChild(handle);
+    }
     scrubTrack.appendChild(seg);
-    setPlayheadFraction(0);
-    return;
-  }
-  const total = timelineTotal(frames);
-  let cumLeft = 0;
-  for (let i = 0; i < frames.length - 1; i++) {
-    const seg = document.createElement('div');
-    seg.className = 'seg';
-    const dur = frames[i].duration || DEFAULT_FRAME_MS;
-    const frac = dur / total;
-    seg.style.width = (frac * 100) + '%';
-    seg.textContent = frames[i].name + ' · ' + dur + 'ms';
-    seg.title = frames[i].name + ': ' + dur + 'ms (drag the right edge to resize)';
-    scrubTrack.appendChild(seg);
-    cumLeft += frac;
-    // Drag handle on the boundary between this frame and the next. Appended
-    // to #scrubber (not the clipped track) so it stays visible and grabbable.
-    const handle = document.createElement('div');
-    handle.className = 'seg-handle';
-    handle.style.left = (cumLeft * 100) + '%';
-    handle.title = 'Drag to change frame length';
-    handle.addEventListener('pointerdown', (ev) => startDurationDrag(ev, i));
-    scrubber.appendChild(handle);
-  }
+  });
   setPlayheadFraction(0);
 }
 
@@ -924,20 +1005,23 @@ function startDurationDrag(ev, index) {
   const handle = ev.currentTarget;
   handle.setPointerCapture(ev.pointerId);
   const frames = state.board.frames;
-  // Sum of durations of all segments BEFORE this one (fixed during the drag).
-  let before = 0;
-  for (let i = 0; i < index; i++) before += frames[i].duration || DEFAULT_FRAME_MS;
   pushHistory();
+  // Fixed left edge (ms) of this segment = sum of earlier frames' durations.
+  let beforeMs = 0;
+  for (let i = 0; i < index; i++) beforeMs += frames[i].duration || DEFAULT_FRAME_MS;
+  // Hold the ms-per-pixel scale constant during the drag using the display
+  // total at drag start, so the segment tracks the cursor smoothly.
+  const startTotal = frames.reduce((a, f) => a + (f.duration || DEFAULT_FRAME_MS), 0) || 1;
+  const rect = scrubTrack.getBoundingClientRect();
+  const msPerPx = startTotal / rect.width;
   const move = (e) => {
-    const rect = scrubTrack.getBoundingClientRect();
-    const total = timelineTotal(frames);
-    const posMs = Math.max(0, Math.min(total, ((e.clientX - rect.left) / rect.width) * total));
-    const v = Math.max(50, Math.round((posMs - before) / 50) * 50);
+    const cursorMs = (e.clientX - rect.left) * msPerPx;
+    const v = Math.max(50, Math.round((cursorMs - beforeMs) / 50) * 50);
     frames[index].duration = v;
     renderScrubber();
     if (index === state.frameIndex) syncFrameDurationInput();
   };
-  const up = (e) => {
+  const up = () => {
     handle.removeEventListener('pointermove', move);
     handle.removeEventListener('pointerup', up);
   };
