@@ -355,6 +355,8 @@ html, body {
 /* Properties: anim/effects helpers */
 .prop-note { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
 .prop-btns { gap: 6px; }
+.arrange-btns { flex-wrap: wrap; }
+.arrange-btns .btn { flex: 1 1 calc(50% - 3px); }
 #anim-fields.disabled { opacity: 0.4; pointer-events: none; }
 
 /* Text editor floating input */
@@ -372,16 +374,11 @@ html, body {
   overflow: auto;
   pointer-events: auto;
 }
-.md-editor code {
-  font-family: monospace;
-  color: #b1004b;
-  background: rgba(0,0,0,0.05);
-  padding: 0 2px;
-  border-radius: 3px;
+/* Raw-markdown source editor: monospace so directives (#, -, **) are clear */
+.text-editor.md-source {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  white-space: pre-wrap;
 }
-.md-editor div[data-h="1"] { font-size: 1.6em; font-weight: 600; }
-.md-editor div[data-h="2"] { font-size: 1.35em; font-weight: 600; }
-.md-editor div[data-h="3"] { font-size: 1.15em; font-weight: 600; }
 
 /* Modal */
 .modal { position: fixed; inset: 0; z-index: 50; }

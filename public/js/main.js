@@ -8,7 +8,6 @@ import { frameRegion, regionHandles, resizeRegionByHandle } from './camera.js';
 import { drawFlowMarker } from './flow.js';
 import { exportGif, downloadBlob } from './export-gif.js';
 import { exportVideo, videoSupported } from './export-video.js';
-import { markdownToHtml, htmlToMarkdown } from './markdown.js';
 import { setIcon, icon } from './icons.js';
 import { VERSION, BUILD } from './version.js';
 import { getPref, setPref, onPrefChange, getPrefs } from './settings.js';
@@ -900,7 +899,9 @@ canvas.addEventListener('wheel', (e) => {
 /* ---------- Inline text editor ---------- */
 
 function openTextEditor(shape) {
-  if (shape.textMode === 'markdown') return openMarkdownEditor(shape);
+  // Markdown shapes edit their raw source (directives like # and - stay
+  // visible and editable); the canvas renders the formatted result after the
+  // edit. Plain shapes edit as-is. Both use the same robust textarea editor.
   openPlainEditor(shape);
 }
 
@@ -920,7 +921,8 @@ function placeEditorEl(el, shape) {
 
 function openPlainEditor(shape) {
   const ta = document.createElement('textarea');
-  ta.className = 'text-editor';
+  ta.className = 'text-editor' + (shape.textMode === 'markdown' ? ' md-source' : '');
+  if (shape.textMode === 'markdown') ta.placeholder = '# Heading\n- bullet\n**bold** *italic* `code`';
   ta.value = shape.text || '';
   placeEditorEl(ta, shape);
   overlay.appendChild(ta);
@@ -936,38 +938,6 @@ function openPlainEditor(shape) {
   ta.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') { ta.value = shape.text || ''; ta.blur(); }
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) ta.blur();
-  });
-}
-
-// WYSIWYG editor: contentEditable showing rendered markdown. Ctrl+B / Ctrl+I
-// toggle formatting via execCommand; on commit we convert HTML -> markdown.
-function openMarkdownEditor(shape) {
-  const ed = document.createElement('div');
-  ed.className = 'text-editor md-editor';
-  ed.contentEditable = 'true';
-  ed.innerHTML = markdownToHtml(shape.text || '');
-  placeEditorEl(ed, shape);
-  overlay.appendChild(ed);
-  ed.focus();
-  document.getSelection().selectAllChildren(ed);
-  let cancelled = false;
-  const commit = () => {
-    const md = cancelled ? (shape.text || '') : htmlToMarkdown(ed);
-    if (md !== (shape.text || '')) { pushHistory(); shape.text = md; }
-    ed.remove();
-    draw();
-    renderFrameTimeline();
-  };
-  ed.addEventListener('blur', commit);
-  ed.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') { cancelled = true; ed.blur(); return; }
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'b') {
-      ev.preventDefault(); document.execCommand('bold'); return;
-    }
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'i') {
-      ev.preventDefault(); document.execCommand('italic'); return;
-    }
-    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) ed.blur();
   });
 }
 
@@ -1837,6 +1807,7 @@ const propEmpty = propsPanel.querySelector('.prop-empty');
 const propArrow = document.getElementById('prop-arrow');
 const propShape = document.getElementById('prop-shape');
 const propText = document.getElementById('prop-text');
+const propArrange = document.getElementById('prop-arrange');
 const propAnim = document.getElementById('prop-anim');
 const propEffects = document.getElementById('prop-effects');
 const shapeTextMode = document.getElementById('shape-textmode');
@@ -1924,6 +1895,7 @@ function updatePropertiesPanel() {
   propText.classList.toggle('hidden', !hasText);
   propAnim.classList.remove('hidden');     // all shapes can tween
   propEffects.classList.remove('hidden');  // all shapes can take effects
+  propArrange.classList.remove('hidden');  // all shapes can be reordered
   propEmpty.classList.add('hidden');
 
   if (hasColors) {
@@ -2099,8 +2071,34 @@ el.curve.addEventListener('input', () => {
   draw();
 });
 
-/* ---------- Shape color controls (note/rect/ellipse) ---------- */
+/* ---------- Arrange (layer order) ---------- */
+// Shapes draw in array order, so array index == z-order. These move the
+// selected shape within frame.shapes.
+function reorderSelected(action) {
+  const shape = selectedShape();
+  if (!shape) return;
+  const arr = activeFrame().shapes;
+  const i = arr.indexOf(shape);
+  if (i < 0) return;
+  let j = i;
+  if (action === 'front') j = arr.length - 1;
+  else if (action === 'back') j = 0;
+  else if (action === 'forward') j = Math.min(arr.length - 1, i + 1);
+  else if (action === 'backward') j = Math.max(0, i - 1);
+  if (j === i) return; // already at the edge
+  pushHistory();
+  arr.splice(i, 1);
+  arr.splice(j, 0, shape);
+  draw();
+  renderFrameTimeline();
+}
 
+document.getElementById('arr-front').addEventListener('click', () => reorderSelected('front'));
+document.getElementById('arr-forward').addEventListener('click', () => reorderSelected('forward'));
+document.getElementById('arr-backward').addEventListener('click', () => reorderSelected('backward'));
+document.getElementById('arr-back').addEventListener('click', () => reorderSelected('back'));
+
+/* ---------- Shape color controls (note/rect/ellipse) ---------- */
 // Normalize a stored color to a #rrggbb value the color input accepts.
 function normalizeColor(c, fallback) {
   return /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback;
