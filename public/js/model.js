@@ -102,8 +102,13 @@ export function createFrame(name) {
   };
 }
 
+// Current on-disk/export schema version for a board. Bump when the shape of
+// the data changes in a way importers should notice.
+export const SCHEMA_VERSION = 1;
+
 export function createBoard(name) {
   return {
+    schemaVersion: SCHEMA_VERSION,
     id: uid(),
     name: name || 'Untitled board',
     created: Date.now(),
@@ -112,16 +117,28 @@ export function createBoard(name) {
   };
 }
 
-// Bring older/partial saved boards up to the current shape. Mutates & returns.
+// Bring older/partial/hand-edited boards up to the current shape. Mutates &
+// returns. Safe to run on an externally edited JSON file: missing ids/names
+// are filled in, arrays defaulted, and legacy fields migrated.
 export function normalizeBoard(board) {
+  if (!board || typeof board !== 'object') board = {};
+  board.schemaVersion = SCHEMA_VERSION;
+  if (!board.id) board.id = uid();
+  if (!board.name) board.name = 'Untitled board';
+  if (typeof board.created !== 'number') board.created = Date.now();
+  if (typeof board.updated !== 'number') board.updated = Date.now();
   if (!board.frames || !board.frames.length) board.frames = [createFrame('Frame 1')];
   for (const frame of board.frames) {
+    if (!frame.id) frame.id = uid();
+    if (typeof frame.name !== 'string') frame.name = 'Frame';
     if (typeof frame.duration !== 'number') frame.duration = DEFAULT_FRAME_MS;
     if (!Array.isArray(frame.shapes)) frame.shapes = [];
     if (!Array.isArray(frame.clips)) frame.clips = [];
     if (frame.region === undefined) frame.region = null;
     if (typeof frame.margin !== 'number') frame.margin = DEFAULT_MARGIN;
     for (const s of frame.shapes) {
+      if (!s.id) s.id = uid();
+      if (typeof s.type !== 'string') s.type = 'rect';
       if (s.type === 'arrow' && typeof s.curve !== 'number') s.curve = 0;
       if (s.type === 'arrow' && s.startBind === undefined) s.startBind = null;
       if (s.type === 'arrow' && s.endBind === undefined) s.endBind = null;

@@ -247,6 +247,11 @@
         <input id="new-project-name" type="text" placeholder="New board name" />
         <button id="btn-create-project" class="btn">Create</button>
       </div>
+      <div class="modal-actions">
+        <button id="btn-export-json" class="btn btn-sm" title="Download the current board as a JSON file">Export JSON</button>
+        <button id="btn-import-json" class="btn btn-sm" title="Load a board from a JSON file">Import JSON</button>
+        <input id="import-json-file" type="file" accept="application/json,.json" hidden />
+      </div>
       <ul id="project-list"></ul>
     </div>
   </div>

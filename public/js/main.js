@@ -280,6 +280,46 @@ function selectShape(id) {
   renderFrameTimeline();
 }
 
+// The effective set of selected shape ids: the marquee/ctrl-click multi-set
+// plus the single primary selection.
+function groupSelectionIds() {
+  const ids = new Set(state.selectedIds);
+  if (state.selectedId) ids.add(state.selectedId);
+  return ids;
+}
+
+// Toggle a shape in the multi-selection (ctrl/shift+click). Keeps selectedId
+// pointing at a member so the properties panel has a primary target.
+function toggleInSelection(id) {
+  // Fold any existing single selection into the multi-set first.
+  if (state.selectedId && state.selectedId !== id) state.selectedIds.add(state.selectedId);
+  if (state.selectedIds.has(id) || state.selectedId === id) {
+    state.selectedIds.delete(id);
+    if (state.selectedId === id) state.selectedId = null;
+  } else {
+    state.selectedIds.add(id);
+    state.selectedId = id;
+  }
+  // If exactly one remains, treat it as the single selection.
+  if (!state.selectedId && state.selectedIds.size === 1) {
+    state.selectedId = [...state.selectedIds][0];
+  }
+  state.clipSelId = null;
+  updatePropertiesPanel();
+  renderFrameTimeline();
+}
+
+// Start moving every shape in the current group selection together.
+function beginGroupMove(world) {
+  const ids = groupSelectionIds();
+  const orig = new Map();
+  for (const s of activeFrame().shapes) {
+    if (ids.has(s.id)) orig.set(s.id, { x: s.x, y: s.y, x2: s.x2, y2: s.y2 });
+  }
+  pushHistory();
+  state.drag = { mode: 'move-group', startX: world.x, startY: world.y, orig };
+}
+
 /* ---------- Snapping (align + match size) ---------- */
 // While moving/resizing with the select tool, snap the dragged shape to
 // other shapes' edges/centers (position) and dimensions (size). Gated by the
@@ -663,6 +703,30 @@ canvas.addEventListener('pointerdown', (e) => {
       canvas.style.cursor = regionH.kind === 'move' ? 'grabbing' : cursorForHandle(regionH.kind);
       return;
     }
+
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (additive && hit) {
+      // Ctrl/Shift+click toggles the shape in the multi-selection.
+      toggleInSelection(hit.id);
+      // Start a group move from this shape if anything remains selected.
+      if (groupSelectionIds().size) {
+        beginGroupMove(world);
+        canvas.style.cursor = 'move';
+      }
+      draw();
+      return;
+    }
+
+    // Plain click on a shape already in a multi-selection -> group move.
+    if (hit && state.selectedIds.has(hit.id) && state.selectedIds.size > 1) {
+      state.selectedId = hit.id;
+      updatePropertiesPanel();
+      beginGroupMove(world);
+      canvas.style.cursor = 'move';
+      draw();
+      return;
+    }
+
     selectShape(hit ? hit.id : null);
     if (hit) {
       state.drag = { mode: 'move', startX: world.x, startY: world.y,
@@ -728,6 +792,18 @@ canvas.addEventListener('pointermove', (e) => {
       shape.x += snap.dx; shape.y += snap.dy;
       if (shape.type === 'arrow') { shape.x2 += snap.dx; shape.y2 += snap.dy; }
     }
+    draw();
+  } else if (d.mode === 'move-group') {
+    // Move every selected shape by the same delta (no per-shape snapping).
+    const dx = world.x - d.startX;
+    const dy = world.y - d.startY;
+    for (const s of activeFrame().shapes) {
+      const o = d.orig.get(s.id);
+      if (!o) continue;
+      s.x = o.x + dx; s.y = o.y + dy;
+      if (s.type === 'arrow') { s.x2 = o.x2 + dx; s.y2 = o.y2 + dy; }
+    }
+    state.snapGuides = null;
     draw();
   } else if (d.mode === 'draw-box') {
     const s = d.shape;
@@ -952,6 +1028,15 @@ window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); return; }
+    if (k === 'c') { copySelectedShapes(); return; }
+    if (k === 'x') { copySelectedShapes(); deleteSelection(); return; }
+    if (k === 'v') {
+      // Internal shape clipboard takes priority; the native 'paste' handler
+      // (images/text) only runs when we have no copied shapes.
+      if (shapeClipboard.length) { e.preventDefault(); pasteShapes(); }
+      return;
+    }
+    if (k === 'd') { e.preventDefault(); duplicateSelectedShapes(); return; }
   }
 
   if (e.key === 'Escape' && state.settingRegion) { exitRegionMode(); draw(); return; }
@@ -959,6 +1044,82 @@ window.addEventListener('keydown', (e) => {
   if (map[e.key.toLowerCase()]) setTool(map[e.key.toLowerCase()]);
   if (e.key === 'Delete' || e.key === 'Backspace') deleteSelection();
 });
+
+/* ---------- Copy / paste shapes (within + across frames) ---------- */
+// An in-app clipboard of shape snapshots. Copying records the selected
+// shapes; pasting clones them into the CURRENT frame (so it works across
+// frames). Pasted shapes are offset slightly and become the new selection.
+
+let shapeClipboard = [];
+
+function copySelectedShapes() {
+  const ids = groupSelectionIds();
+  if (!ids.size) return;
+  const byId = new Map(activeFrame().shapes.map((s) => [s.id, s]));
+  shapeClipboard = [...ids].map((id) => byId.get(id)).filter(Boolean)
+    .map((s) => structuredClone(s));
+  flash(`Copied ${shapeClipboard.length}`);
+}
+
+// Clone shapes into the current frame. `source` defaults to the clipboard.
+// Fresh ids; arrow bindings are kept only if both endpoints are in the set.
+function cloneShapesInto(frame, source, dx = 24, dy = 24) {
+  if (!source.length) return [];
+  const idMap = new Map();
+  const clones = source.map((orig) => {
+    const c = structuredClone(orig);
+    c.id = uid();
+    idMap.set(orig.id, c.id);
+    c.x += dx; c.y += dy;
+    if (c.type === 'arrow') { c.x2 += dx; c.y2 += dy; }
+    return c;
+  });
+  // Remap arrow bindings within the pasted set; drop bindings to outside shapes.
+  for (const c of clones) {
+    if (c.type !== 'arrow') continue;
+    for (const end of ['startBind', 'endBind']) {
+      if (c[end] && idMap.has(c[end].shapeId)) c[end] = { ...c[end], shapeId: idMap.get(c[end].shapeId) };
+      else if (c[end]) c[end] = null;
+    }
+  }
+  frame.shapes.push(...clones);
+  return clones;
+}
+
+function pasteShapes() {
+  if (!shapeClipboard.length) return;
+  pushHistory();
+  const clones = cloneShapesInto(activeFrame(), shapeClipboard);
+  selectClones(clones);
+  flash(`Pasted ${clones.length}`);
+  draw();
+  renderFrameTimeline();
+}
+
+function duplicateSelectedShapes() {
+  const ids = groupSelectionIds();
+  if (!ids.size) return;
+  const byId = new Map(activeFrame().shapes.map((s) => [s.id, s]));
+  const source = [...ids].map((id) => byId.get(id)).filter(Boolean);
+  pushHistory();
+  const clones = cloneShapesInto(activeFrame(), source);
+  selectClones(clones);
+  draw();
+  renderFrameTimeline();
+}
+
+// Make the given clones the current selection.
+function selectClones(clones) {
+  state.selectedIds.clear();
+  state.selectedId = null;
+  if (clones.length === 1) {
+    state.selectedId = clones[0].id;
+  } else {
+    for (const c of clones) state.selectedIds.add(c.id);
+  }
+  state.clipSelId = null;
+  updatePropertiesPanel();
+}
 
 /* ---------- Paste from clipboard ---------- */
 // Ctrl+V pastes clipboard content onto the board at the view center:
@@ -971,6 +1132,8 @@ window.addEventListener('paste', (e) => {
   // Don't hijack paste while typing into a form field.
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  // In-app shape clipboard takes priority (handled by the Ctrl+V keydown).
+  if (shapeClipboard.length) return;
   const data = e.clipboardData;
   if (!data) return;
 
@@ -1798,6 +1961,46 @@ document.getElementById('btn-create-project').addEventListener('click', () => {
   loadBoardIntoState(board);
   input.value = '';
   modal.classList.add('hidden');
+});
+
+/* ---------- Board JSON export / import ---------- */
+// Boards are plain JSON (see model.js). Export downloads the current board as
+// a .json file; Import reads one back (normalizeBoard fills in anything a
+// hand-edited file is missing).
+
+document.getElementById('btn-export-json').addEventListener('click', () => {
+  // Flush any pending autosave so the export matches what's on screen.
+  store.saveBoard(state.board);
+  const json = JSON.stringify(state.board, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const name = (state.board.name || 'animpad').replace(/[^a-z0-9_-]+/gi, '_');
+  downloadBlob(blob, name + '.json');
+  flash('Exported JSON');
+});
+
+const importFileInput = document.getElementById('import-json-file');
+document.getElementById('btn-import-json').addEventListener('click', () => importFileInput.click());
+importFileInput.addEventListener('change', () => {
+  const file = importFileInput.files && importFileInput.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const board = JSON.parse(reader.result);
+      // Give imports a fresh id so they don't overwrite an existing board.
+      board.id = uid();
+      const normalized = normalizeBoard(board);
+      store.saveBoard(normalized);
+      loadBoardIntoState(normalized);
+      resetHistory();
+      modal.classList.add('hidden');
+      flash('Imported board');
+    } catch (err) {
+      alert('Could not import: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+  importFileInput.value = ''; // allow re-importing the same file
 });
 
 /* ---------- Properties panel (arrow flow config) ---------- */
