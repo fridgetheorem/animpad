@@ -17,4 +17,4 @@ The main features are outlined below:
 * An interface run through the browser for compatibility.
 
 ## DISCLAIMER
-This tool was built with CLUADE for code generation. Don't deploy to public-facing endpoints.
+This tool was built with CLAUDE for code generation. Don't deploy to public-facing endpoints.
