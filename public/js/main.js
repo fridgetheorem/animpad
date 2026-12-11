@@ -944,23 +944,53 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Delete' || e.key === 'Backspace') deleteSelection();
 });
 
-/* ---------- Paste images ---------- */
-// Ctrl+V an image from the clipboard -> create an image shape sized to the
-// image's natural dimensions, centered in the current view. Treated as a
-// rectangle (movable, resizable, a snap target for arrows).
+/* ---------- Paste from clipboard ---------- */
+// Ctrl+V pastes clipboard content onto the board at the view center:
+//   - an image  -> an image shape (sized to the image, fit to the view)
+//   - plain text -> a note shape containing the text
+// Treated like normal shapes (movable, resizable, snap targets).
 
 window.addEventListener('paste', (e) => {
   if (document.querySelector('.text-editor')) return;
-  const items = e.clipboardData && e.clipboardData.items;
-  if (!items) return;
-  for (const item of items) {
+  // Don't hijack paste while typing into a form field.
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  const data = e.clipboardData;
+  if (!data) return;
+
+  // Prefer an image if the clipboard has one.
+  for (const item of data.items || []) {
     if (item.type && item.type.startsWith('image/')) {
       const file = item.getAsFile();
-      if (file) { e.preventDefault(); addImageFromFile(file); }
-      return;
+      if (file) { e.preventDefault(); addImageFromFile(file); return; }
     }
   }
+
+  // Otherwise fall back to plain text.
+  const text = data.getData('text/plain');
+  if (text && text.trim()) { e.preventDefault(); addTextShape(text); }
 });
+
+// Create a note shape with the given text, centered in the current view and
+// sized roughly to the content.
+function addTextShape(text) {
+  const clean = text.replace(/\r\n/g, '\n').replace(/\s+$/, '');
+  const lines = clean.split('\n');
+  const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
+  // Rough autosize: ~7px per char at 14px font, clamped; height from lines.
+  const w = Math.max(160, Math.min(420, longest * 7 + 24));
+  const approxLines = lines.reduce((n, l) => n + Math.max(1, Math.ceil((l.length * 7) / (w - 16))), 0);
+  const h = Math.max(60, Math.min(360, approxLines * 20 + 20));
+  const center = renderer.screenToWorld(renderer.viewWidth / 2, renderer.viewHeight / 2);
+  pushHistory();
+  const s = createShape('note', {
+    x: center.x - w / 2, y: center.y - h / 2, w, h, text: clean,
+  });
+  activeFrame().shapes.push(s);
+  selectShape(s.id);
+  draw();
+  renderFrameTimeline();
+}
 
 function addImageFromFile(file) {
   const reader = new FileReader();
@@ -1385,12 +1415,12 @@ function renderFrameTimeline() {
     el.style.width = Math.max(2, (clip.end - clip.start) / dur * 100) + '%';
     el.textContent = clip.type + (clip.type === 'flow' ? ' \u2192' : '');
     el.title = `${clip.type} on ${clip.shapeId} [${clip.start}-${clip.end}ms]`;
-    el.addEventListener('pointerdown', (ev) => startClipDrag(ev, clip, 'move'));
+    el.addEventListener('pointerdown', (ev) => startClipDrag(ev, clip, 'move', el));
     // Edge handles for trimming.
     const l = document.createElement('div'); l.className = 'ft-clip-edge left';
-    l.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); startClipDrag(ev, clip, 'trim-l'); });
+    l.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); startClipDrag(ev, clip, 'trim-l', el); });
     const r = document.createElement('div'); r.className = 'ft-clip-edge right';
-    r.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); startClipDrag(ev, clip, 'trim-r'); });
+    r.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); startClipDrag(ev, clip, 'trim-r', el); });
     el.appendChild(l); el.appendChild(r);
     lane.appendChild(el);
   }
@@ -1402,10 +1432,10 @@ function setPlayheadFraction(f) {
   ftPlayhead.style.left = (f * 100) + '%';
 }
 
-// Drag a clip to move or trim it within the frame. Uses absolute cursor->ms
-// mapping from the live track rect each move so it stays accurate even when
-// a trim-r extends the frame duration (which re-lays the track).
-function startClipDrag(ev, clip, mode) {
+// Drag a clip to move or trim it within the frame. Resizes the live clip
+// element in place (no timeline rebuild mid-drag, which would destroy the
+// captured edge handle and drop the drag) and commits on release.
+function startClipDrag(ev, clip, mode, el) {
   ev.preventDefault();
   if (state.playing) return;
   selectClip(clip.id);
@@ -1414,11 +1444,20 @@ function startClipDrag(ev, clip, mode) {
   ev.currentTarget.setPointerCapture?.(ev.pointerId);
   pushHistory();
   const snap = (ms) => Math.round(ms / 25) * 25;
+
+  // Position the live element for the current clip times against the current
+  // frame duration, without rebuilding the whole track.
+  const paint = (dur) => {
+    if (!el) return;
+    el.style.left = (clip.start / dur * 100) + '%';
+    el.style.width = Math.max(0.5, (clip.end - clip.start) / dur * 100) + '%';
+    el.title = `${clip.type} on ${clip.shapeId} [${clip.start}-${clip.end}ms]`;
+  };
+
   const onMove = (e) => {
     const frame = activeFrame();
     const rect = ftTracks.getBoundingClientRect();
     const dur = frame.duration || DEFAULT_FRAME_MS;
-    // Cursor and the grab origin expressed in ms on the current layout.
     const cursorMs = ((e.clientX - rect.left) / rect.width) * dur;
     const originMs = ((startX - rect.left) / rect.width) * dur;
     const dMs = snap(cursorMs - originMs);
@@ -1427,11 +1466,11 @@ function startClipDrag(ev, clip, mode) {
       clip.start = Math.max(0, Math.min(dur - span, orig.start + dMs));
       clip.end = clip.start + span;
     } else if (mode === 'trim-l') {
+      // Shorten/extend from the left; keep at least 50ms.
       clip.start = Math.max(0, Math.min(clip.end - 50, orig.start + dMs));
     } else if (mode === 'trim-r') {
-      // Right handle is the primary way to change an effect's length. Dragging
-      // the cursor past the frame end extends the frame duration (handles over
-      // manual entry), leaving slack that Simplify can trim later.
+      // Shorten/extend from the right; dragging past the frame end extends the
+      // frame duration (leaving slack that Simplify can trim later).
       const want = Math.max(clip.start + 50, snap(cursorMs));
       if (want > frame.duration) {
         frame.duration = want;
@@ -1440,16 +1479,19 @@ function startClipDrag(ev, clip, mode) {
       }
       clip.end = Math.min(frame.duration, want);
     }
-    renderFrameTimeline();
+    paint(frame.duration || dur);
     renderAtTime(frameStartMs(state.frameIndex) + (state.playheadT || 0) * (frame.duration || dur));
     updateClipEditor();
   };
   const onUp = () => {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+    renderFrameTimeline(); // final layout pass (re-lanes, redraws all clips)
   };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
 }
 
 function frameStartMs(index) {

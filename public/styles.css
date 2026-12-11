@@ -322,10 +322,18 @@ html, body {
 .ft-clip.clip-flow { background: #6b3a3a; border-color: #e5484d; }
 .ft-clip.clip-fade { background: #3a5b6b; border-color: #48b0e5; }
 .ft-clip-edge {
-  position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize;
+  position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize;
+  touch-action: none; z-index: 3;
+}
+.ft-clip-edge::after {
+  content: ''; position: absolute; top: 3px; bottom: 3px; width: 2px;
+  background: rgba(255,255,255,0.5); border-radius: 1px;
 }
 .ft-clip-edge.left { left: 0; }
+.ft-clip-edge.left::after { left: 2px; }
 .ft-clip-edge.right { right: 0; }
+.ft-clip-edge.right::after { right: 2px; }
+.ft-clip-edge:hover::after { background: #fff; }
 #ft-playhead {
   position: absolute;
   top: 0; bottom: 0;
