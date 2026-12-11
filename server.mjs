@@ -10,11 +10,14 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = join(__dirname, 'public');
 const PORT = Number(process.env.PORT) || 5173;
 
-// Current build id. Prefers the git HEAD commit (changes on every pull);
-// combines it with the newest mtime of any file under ./public so that a
-// plain file sync (no commit, server left running) is still detected. The
-// result is cached for a short TTL so frequent polls stay cheap while a new
-// sync is picked up within a few seconds without restarting the server.
+// Current build id. Combines several signals so any realistic change is
+// detected without restarting the server:
+//   - git HEAD short hash (flips on a commit/pull), and
+//   - a digest of ./public: file count + total byte size + newest mtime
+//     (flips on an edit, add, delete, or rename even if a sync preserves
+//      mtimes from the commit).
+// Cached for a short TTL so frequent polls stay cheap while a sync is picked
+// up within a few seconds.
 let buildCache = null;
 let buildCachedAt = 0;
 const BUILD_TTL_MS = 5000;
@@ -23,9 +26,9 @@ async function currentBuild() {
   const now = Date.now();
   if (buildCache && now - buildCachedAt < BUILD_TTL_MS) return buildCache;
   const git = await gitHead();
-  const mtime = await newestMtime(ROOT);
-  // Build id folds in both signals: a commit OR a changed file flips it.
-  const build = [git, String(mtime)].filter(Boolean).join('-');
+  const d = await publicDigest(ROOT);
+  const build = [git, `${d.count}f`, `${d.size}b`, `m${d.newest}`].filter(Boolean).join('-');
+  const changed = buildCache && buildCache.build !== build;
   buildCache = {
     version: process.env.APP_VERSION || '0.2.0',
     build,
@@ -33,6 +36,7 @@ async function currentBuild() {
     generatedAt: new Date(now).toISOString(),
   };
   buildCachedAt = now;
+  if (changed) console.log(`[build] changed -> ${build}`);
   return buildCache;
 }
 
@@ -44,8 +48,9 @@ function gitHead() {
   });
 }
 
-async function newestMtime(dir) {
-  let newest = 0;
+// Walk ./public and return { count, size, newest } describing its contents.
+async function publicDigest(dir) {
+  let count = 0, size = 0, newest = 0;
   async function walk(d) {
     let entries;
     try { entries = await readdir(d, { withFileTypes: true }); } catch { return; }
@@ -53,12 +58,17 @@ async function newestMtime(dir) {
       const p = join(d, e.name);
       if (e.isDirectory()) await walk(p);
       else {
-        try { const s = await stat(p); newest = Math.max(newest, s.mtimeMs); } catch { /* skip */ }
+        try {
+          const s = await stat(p);
+          count += 1;
+          size += s.size;
+          newest = Math.max(newest, s.mtimeMs);
+        } catch { /* skip */ }
       }
     }
   }
   await walk(dir);
-  return Math.round(newest);
+  return { count, size, newest: Math.round(newest) };
 }
 
 const MIME = {
@@ -109,6 +119,8 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, async () => {
+  const b = await currentBuild();
   console.log(`animpad running at http://localhost:${PORT}`);
+  console.log(`[build] ${b.build}`);
 });
