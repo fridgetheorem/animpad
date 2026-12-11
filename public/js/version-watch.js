@@ -29,20 +29,36 @@ export function watchVersion(options = {}) {
   let timer = null;
   let stopped = false;
 
+  let warned = false;    // one-time warning when the endpoint is unusable
+
   async function fetchInfo() {
     try {
       const res = await fetch(cfg.url, { cache: 'no-store' });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        warnOnce(`version-watch: ${cfg.url} returned ${res.status}. ` +
+          `The reload banner can't work until this endpoint is served ` +
+          `(is the server running the current code / restarted?).`);
+        return null;
+      }
       return await res.json();
-    } catch {
+    } catch (err) {
+      warnOnce(`version-watch: could not reach ${cfg.url} (${err.message}). ` +
+        `The reload banner is disabled until it responds.`);
       return null;
     }
+  }
+
+  function warnOnce(msg) {
+    if (warned) return;
+    warned = true;
+    console.warn(msg);
   }
 
   async function poll() {
     if (stopped) return;
     const info = await fetchInfo();
     if (info) {
+      warned = false;           // endpoint healthy again; re-arm warning
       const id = cfg.key(info);
       if (baseline == null) {
         baseline = id;            // establish the running build on first poll
