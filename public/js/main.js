@@ -66,8 +66,29 @@ function init() {
   // Watch for a newer app build (e.g. after this machine syncs the repo) and
   // show a reload banner. Default endpoint is /version.json.
   watchVersion();
+  // Pull any boards saved on the server (other devices) and merge them in.
+  syncWithServer({ initial: true });
   // Repaint when a pasted/loaded image finishes decoding.
   setImageLoadCallback(() => { if (!state.playing && !state.scrubbing) draw(); });
+}
+
+// Reconcile local and server boards. On the initial sync, if the currently
+// open board got a newer copy from the server, reload it so this device shows
+// the latest. Never clobbers unsaved in-progress edits mid-drag.
+async function syncWithServer({ initial = false } = {}) {
+  const openId = state.board && state.board.id;
+  const result = await store.syncFromServer();
+  if (!result.ok) return result;
+  if (initial && openId) {
+    const latest = store.loadBoard(openId);
+    // Reload only if the server copy is newer and we're not mid-interaction.
+    if (latest && latest.updated > (state.board.updated || 0) && !state.drag && !state.playing) {
+      loadBoardIntoState(latest);
+      resetHistory();
+      flash('Synced from server');
+    }
+  }
+  return result;
 }
 
 // Apply the canvas theme preference to the stage background behind the canvas.
@@ -1919,6 +1940,8 @@ modal.querySelectorAll('[data-close]').forEach((el) =>
 function openProjects() {
   renderProjectList();
   modal.classList.remove('hidden');
+  // Pull in boards from other devices, then refresh the list.
+  syncWithServer().then((r) => { if (r && r.ok) renderProjectList(); });
 }
 
 function renderProjectList() {
