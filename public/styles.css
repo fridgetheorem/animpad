@@ -493,8 +493,8 @@ html, body {
 .cp { position: relative; }
 .cp-grid {
   display: grid;
-  grid-template-columns: repeat(9, 1fr);
-  gap: 5px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
 }
 .cp-native {
   position: absolute; width: 1px; height: 1px; opacity: 0;
@@ -502,14 +502,14 @@ html, body {
 }
 .cp-swatch {
   width: 100%;
-  aspect-ratio: 1 / 1;
+  height: 26px;
   min-width: 0;
   padding: 0;
   border: 1px solid rgba(255,255,255,0.18);
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
   color: var(--text-dim);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
   display: flex;
   align-items: center;

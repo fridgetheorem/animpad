@@ -10,21 +10,29 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = join(__dirname, 'public');
 const PORT = Number(process.env.PORT) || 5173;
 
-// Current build id. Prefers the git HEAD commit (changes on every pull/sync);
-// falls back to the newest mtime of any file under ./public. Computed once at
-// startup so a running server restarted after a sync reports the new build
-// without any extra tooling.
+// Current build id. Prefers the git HEAD commit (changes on every pull);
+// combines it with the newest mtime of any file under ./public so that a
+// plain file sync (no commit, server left running) is still detected. The
+// result is cached for a short TTL so frequent polls stay cheap while a new
+// sync is picked up within a few seconds without restarting the server.
 let buildCache = null;
+let buildCachedAt = 0;
+const BUILD_TTL_MS = 5000;
+
 async function currentBuild() {
-  if (buildCache) return buildCache;
+  const now = Date.now();
+  if (buildCache && now - buildCachedAt < BUILD_TTL_MS) return buildCache;
   const git = await gitHead();
   const mtime = await newestMtime(ROOT);
+  // Build id folds in both signals: a commit OR a changed file flips it.
+  const build = [git, String(mtime)].filter(Boolean).join('-');
   buildCache = {
     version: process.env.APP_VERSION || '0.2.0',
-    build: git || String(mtime),
+    build,
     commit: git || null,
-    generatedAt: new Date().toISOString(),
+    generatedAt: new Date(now).toISOString(),
   };
+  buildCachedAt = now;
   return buildCache;
 }
 

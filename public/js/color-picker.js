@@ -11,12 +11,10 @@
 //
 // Colors are lowercase '#rrggbb', or 'transparent' when None is chosen.
 
-// Common palette: a neutral ramp plus saturated accents that read well on the
-// light and dark canvases.
+// Common palette: 6 colors (2 rows of 3) that read on light and dark canvases.
 export const COMMON_COLORS = [
-  '#ffffff', '#e6e6ea', '#9aa0a6', '#4a4a52', '#1b1b20', '#000000',
-  '#e5484d', '#f2711c', '#f5b301', '#30a46c', '#3a7bd5', '#5b8cff',
-  '#8b5cf6', '#d6409f', '#ffe9a8', '#cfe3ff', '#d7f5d7', '#f7d6e0',
+  '#e5484d', '#f5b301', '#30a46c',
+  '#3a7bd5', '#8b5cf6', '#1b1b20',
 ];
 
 function normalizeHex(c) {
