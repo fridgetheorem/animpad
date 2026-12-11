@@ -239,7 +239,37 @@ function drawRegionOverlay(frame) {
       ...renderer.worldToScreen(hp.x, hp.y), kind: hp.kind,
     }));
     renderer.drawHandles(pts, pts.map((hp) => hp.kind));
+    // Move knob: a grab handle above the top-center for repositioning the
+    // whole region without resizing it.
+    const k = regionMoveKnobScreen(frame.region);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(k.x, k.y, 8, 0, Math.PI * 2);
+    ctx.fillStyle = '#5b8cff';
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.fill();
+    ctx.stroke();
+    // Four-way arrow glyph.
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(k.x - 4, k.y); ctx.lineTo(k.x + 4, k.y);
+    ctx.moveTo(k.x, k.y - 4); ctx.lineTo(k.x, k.y + 4);
+    ctx.stroke();
+    // Connector line down to the region edge.
+    ctx.strokeStyle = 'rgba(91,140,255,0.6)';
+    ctx.beginPath();
+    ctx.moveTo(k.x, k.y + 8); ctx.lineTo(k.x, p.y);
+    ctx.stroke();
+    ctx.restore();
   }
+}
+
+// Screen position of the region's move knob: top-center, lifted above the box.
+function regionMoveKnobScreen(region) {
+  const topCenter = renderer.worldToScreen(region.x + region.w / 2, region.y);
+  return { x: topCenter.x, y: topCenter.y - 20 };
 }
 
 // Centralized selection setter so the properties panel stays in sync.
@@ -405,6 +435,10 @@ function regionHandleAt(wx, wy) {
   const frame = activeFrame();
   if (!frame.region || state.tool !== 'select' || state.settingRegion) return null;
   if (!getPref('showRegionOverlay')) return null;
+  // Move knob first (tested in screen space since it's lifted above the box).
+  const k = regionMoveKnobScreen(frame.region);
+  const s = renderer.worldToScreen(wx, wy);
+  if (Math.hypot(s.x - k.x, s.y - k.y) <= 10) return { kind: 'move' };
   const tol = 8 / renderer.camera.scale;
   for (const h of regionHandles(frame.region)) {
     if (Math.hypot(wx - h.x, wy - h.y) <= tol) return h;
@@ -453,7 +487,10 @@ function updateHoverCursor(wx, wy) {
   const hit = hitTest(wx, wy);
   if (!hit) {
     const regionH = regionHandleAt(wx, wy);
-    if (regionH) { canvas.style.cursor = cursorForHandle(regionH.kind); return; }
+    if (regionH) {
+      canvas.style.cursor = regionH.kind === 'move' ? 'grab' : cursorForHandle(regionH.kind);
+      return;
+    }
   }
   canvas.style.cursor = hit ? 'move' : 'default';
 }
@@ -618,9 +655,13 @@ canvas.addEventListener('pointerdown', (e) => {
     const regionH = !hit ? regionHandleAt(world.x, world.y) : null;
     if (regionH) {
       pushHistory();
-      state.drag = { mode: 'resize-region', handle: regionH.kind,
-        orig: { ...activeFrame().region } };
-      canvas.style.cursor = cursorForHandle(regionH.kind);
+      state.drag = {
+        mode: regionH.kind === 'move' ? 'move-region' : 'resize-region',
+        handle: regionH.kind,
+        startX: world.x, startY: world.y,
+        orig: { ...activeFrame().region },
+      };
+      canvas.style.cursor = regionH.kind === 'move' ? 'grabbing' : cursorForHandle(regionH.kind);
       return;
     }
     selectShape(hit ? hit.id : null);
@@ -730,6 +771,11 @@ canvas.addEventListener('pointermove', (e) => {
   } else if (d.mode === 'resize-region') {
     activeFrame().region = resizeRegionByHandle(d.orig, d.handle, world.x, world.y);
     draw();
+  } else if (d.mode === 'move-region') {
+    const dx = world.x - d.startX;
+    const dy = world.y - d.startY;
+    activeFrame().region = { ...d.orig, x: d.orig.x + dx, y: d.orig.y + dy };
+    draw();
   } else if (d.mode === 'draw-region') {
     d.region = {
       x: Math.min(d.startX, world.x),
@@ -771,7 +817,7 @@ canvas.addEventListener('pointerup', (e) => {
   }
 
   // Finish resizing an explicit region.
-  if (d.mode === 'resize-region') {
+  if (d.mode === 'resize-region' || d.mode === 'move-region') {
     state.drag = null;
     state.snapGuides = null;
     updateRegionStatus();
@@ -1659,7 +1705,7 @@ document.getElementById('btn-save').addEventListener('click', () => {
 
 let autosaveTimer = null;
 let dirty = false;
-const AUTOSAVE_DELAY = 1500;
+const AUTOSAVE_DELAY = 2000; // save 2s after the last change
 
 function saveNow(label) {
   clearTimeout(autosaveTimer);
