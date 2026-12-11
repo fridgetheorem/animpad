@@ -53,6 +53,41 @@ export function lerpRegion(a, b, t) {
 // Fit a world region into a viewport (viewW x viewH, in CSS px), preserving
 // aspect ratio (letterbox). Returns a camera {x, y, scale} where
 // screen = (world - {x,y}) * scale, matching Renderer's transform.
+// Handle positions (world coords) for an explicit region rectangle: four
+// corners plus four edge midpoints for resizing. Each has { x, y, kind }.
+export function regionHandles(region) {
+  const { x, y, w, h } = region;
+  const mx = x + w / 2, my = y + h / 2;
+  return [
+    { x, y, kind: 'nw' },
+    { x: mx, y, kind: 'n' },
+    { x: x + w, y, kind: 'ne' },
+    { x: x + w, y: my, kind: 'e' },
+    { x: x + w, y: y + h, kind: 'se' },
+    { x: mx, y: y + h, kind: 's' },
+    { x, y: y + h, kind: 'sw' },
+    { x, y: my, kind: 'w' },
+  ];
+}
+
+// Resize a region by dragging the given handle to a world point. Returns a
+// new normalized region (positive w/h, minimum size enforced).
+export function resizeRegionByHandle(region, kind, wx, wy) {
+  let { x, y, w, h } = region;
+  let x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+  if (kind.includes('w')) x0 = wx;
+  if (kind.includes('e')) x1 = wx;
+  if (kind.includes('n')) y0 = wy;
+  if (kind.includes('s')) y1 = wy;
+  const nx = Math.min(x0, x1), ny = Math.min(y0, y1);
+  return {
+    x: nx,
+    y: ny,
+    w: Math.max(10, Math.abs(x1 - x0)),
+    h: Math.max(10, Math.abs(y1 - y0)),
+  };
+}
+
 export function cameraForRegion(region, viewW, viewH) {
   const scale = Math.min(viewW / region.w, viewH / region.h);
   // Center the region within the viewport.

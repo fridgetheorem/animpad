@@ -69,6 +69,58 @@ html, body {
 .btn:hover { background: var(--accent-dim); border-color: var(--accent); }
 .btn-sm { padding: 3px 8px; font-size: 12px; }
 
+/* Icon buttons */
+.icon { display: block; }
+.btn-icon, .btn.icon-btn, .btn-sm.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 6px;
+}
+.btn-icon { padding: 6px 8px; }
+.icon-btn .icon { width: 15px; height: 15px; }
+.btn .btn-label { line-height: 1; }
+
+/* Split buttons with dropdown menus */
+.split-btn { position: relative; display: inline-flex; }
+.split-btn .split-caret { padding: 3px 4px; border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.split-btn > .btn:first-child:not(.split-caret) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-btn .split-caret .icon { width: 11px; height: 11px; }
+.menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  min-width: 170px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  padding: 6px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.menu.wide { min-width: 210px; }
+.menu.hidden { display: none; }
+.menu-item {
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.menu-item:hover { background: var(--accent-dim); }
+.menu-item:disabled { opacity: 0.4; cursor: default; }
+.menu-item:disabled:hover { background: transparent; }
+.menu-section { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); padding: 4px 8px 2px; }
+.menu-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; font-size: 12px; color: var(--text-dim); }
+.menu-row input {
+  width: 72px; background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 5px; color: var(--text); padding: 3px 6px; font-size: 12px;
+}
+
 /* Main area */
 #main {
   display: grid;
@@ -101,6 +153,7 @@ html, body {
 }
 .tool:hover { background: var(--panel-2); }
 .tool.active { background: var(--accent-dim); border-color: var(--accent); }
+.tool .icon { width: 20px; height: 20px; }
 .tool-sep { width: 60%; height: 1px; background: var(--border); margin: 6px 0; }
 
 /* Stage / canvas */
@@ -356,6 +409,28 @@ html, body {
 #project-list li:hover { background: var(--panel-2); }
 #project-list .proj-name { cursor: pointer; flex: 1; }
 #project-list .proj-meta { color: var(--text-dim); font-size: 11px; margin: 0 8px; }
+
+/* Settings pane */
+.settings-section { margin-bottom: 16px; }
+.settings-section h3 {
+  margin: 0 0 8px; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 1px; color: var(--text-dim);
+}
+.settings-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 6px 0; font-size: 13px;
+}
+.settings-row select {
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 6px; color: var(--text); padding: 4px 8px; font-size: 12px;
+}
+.settings-row input[type="checkbox"] { width: 16px; height: 16px; }
+.settings-section.about { border-top: 1px solid var(--border); padding-top: 12px; }
+.about-row {
+  display: flex; justify-content: space-between; font-size: 12px;
+  color: var(--text-dim); padding: 3px 0;
+}
+.about-row span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
 
 /* Floating properties panel (overlays the canvas, top-right of the stage) */
 #properties {

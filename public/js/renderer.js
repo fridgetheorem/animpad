@@ -1,6 +1,7 @@
 // Canvas renderer with an infinite-canvas camera (pan + zoom).
 // Camera maps world coordinates to screen: screen = (world - offset) * scale.
 import { parseMarkdown, blockScale } from './markdown.js';
+import { canvasTheme } from './settings.js';
 
 export class Renderer {
   constructor(canvas) {
@@ -10,6 +11,8 @@ export class Renderer {
     this.dpr = window.devicePixelRatio || 1;
     this.resize();
   }
+
+  theme() { return canvasTheme(); }
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
@@ -52,7 +55,7 @@ export class Renderer {
   clear() {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#f6f6f4';
+    ctx.fillStyle = this.theme().bg;
     ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
   }
 
@@ -65,7 +68,7 @@ export class Renderer {
     const originY = -this.camera.y * scale;
     let startX = originX % spacing;
     let startY = originY % spacing;
-    ctx.strokeStyle = '#e2e2dc';
+    ctx.strokeStyle = this.theme().grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = startX; x < this.viewWidth; x += spacing) {
@@ -132,14 +135,32 @@ export class Renderer {
     // Text content: plain (wrapped) or markdown (styled runs).
     if (s.text) {
       ctx.textBaseline = 'top';
-      const x = p.x + 8 * scale, y = p.y + 8 * scale;
-      const maxW = w - 16 * scale;
+      const textColor = this.theme().text;
+      const headColor = this.theme().textDim;
+      // Circular/elliptical shapes read best when text is centered within the
+      // box rather than anchored at the top-left corner.
+      const centered = s.type === 'ellipse';
       if (s.textMode === 'markdown') {
-        drawMarkdown(ctx, s.text, x, y, maxW, scale);
+        const x = p.x + 8 * scale, y = p.y + 8 * scale;
+        const maxW = w - 16 * scale;
+        drawMarkdown(ctx, s.text, x, y, maxW, scale, textColor, headColor, centered
+          ? { cx: p.x + w / 2, cy: p.y + h / 2, maxH: h - 16 * scale } : null);
       } else {
-        ctx.fillStyle = '#222';
+        ctx.fillStyle = textColor;
         ctx.font = `${14 * scale}px system-ui, sans-serif`;
-        wrapText(ctx, s.text, x, y, maxW, 18 * scale);
+        const maxW = w - 16 * scale;
+        if (centered) {
+          ctx.textAlign = 'center';
+          const lines = wrapLines(ctx, s.text, maxW);
+          const lh = 18 * scale;
+          let yy = p.y + h / 2 - (lines.length - 1) * lh / 2;
+          ctx.textBaseline = 'middle';
+          for (const line of lines) { ctx.fillText(line, p.x + w / 2, yy); yy += lh; }
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+        } else {
+          wrapText(ctx, s.text, p.x + 8 * scale, p.y + 8 * scale, maxW, 18 * scale);
+        }
       }
     }
 
@@ -348,54 +369,97 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
-  const words = String(text).split(/\s+/);
-  let line = '';
-  for (const word of words) {
-    const test = line ? line + ' ' + word : word;
-    if (ctx.measureText(test).width > maxWidth && line) {
-      ctx.fillText(line, x, y);
-      line = word;
-      y += lineHeight;
-    } else {
-      line = test;
-    }
+  for (const line of wrapLines(ctx, text, maxWidth)) {
+    ctx.fillText(line, x, y);
+    y += lineHeight;
   }
-  if (line) ctx.fillText(line, x, y);
+}
+
+// Break text into display lines that each fit within maxWidth.
+function wrapLines(ctx, text, maxWidth) {
+  const out = [];
+  for (const paragraph of String(text).split('\n')) {
+    const words = paragraph.split(/\s+/);
+    let line = '';
+    for (const word of words) {
+      const test = line ? line + ' ' + word : word;
+      if (ctx.measureText(test).width > maxWidth && line) {
+        out.push(line);
+        line = word;
+      } else {
+        line = test;
+      }
+    }
+    out.push(line);
+  }
+  return out;
 }
 
 // Draw markdown as styled, wrapped runs. Supports headings, bullets, and
 // inline bold/italic/code. Approximate but consistent with the editor.
-function drawMarkdown(ctx, src, x, y, maxWidth, scale) {
+// textColor/headColor theme the body and heading text. When `center` is
+// given ({ cx, cy, maxH }) the block is centered in the box.
+function drawMarkdown(ctx, src, x, y, maxWidth, scale, textColor = '#222', headColor = '#111', center = null) {
   const base = 14 * scale;
   const blocks = parseMarkdown(src);
-  let cy = y;
-  for (const block of blocks) {
+
+  // Lay a block's runs into positioned words, wrapping within maxWidth.
+  // Returns { lines: [{ words:[{text,font,color,width}], width }], lineH, indent }.
+  function layoutBlock(block) {
     const bs = blockScale(block.kind);
     const size = base * bs;
     const lineH = size * 1.3;
     const indent = block.kind === 'li' ? 14 * scale : 0;
-    let cx = x + indent;
-    if (block.kind === 'li') {
-      ctx.fillStyle = '#222';
-      ctx.font = `${size}px system-ui, sans-serif`;
-      ctx.fillText('\u2022', x, cy);
-    }
-    // Lay out runs as words, wrapping within maxWidth.
+    const lines = [{ words: [], width: 0 }];
     for (const run of block.runs) {
       const weight = run.bold ? '600 ' : '';
       const style = run.italic ? 'italic ' : '';
-      ctx.font = `${style}${weight}${size}px ${run.code ? 'monospace' : 'system-ui, sans-serif'}`;
-      ctx.fillStyle = run.code ? '#b1004b' : (block.kind[0] === 'h' ? '#111' : '#222');
+      const font = `${style}${weight}${size}px ${run.code ? 'monospace' : 'system-ui, sans-serif'}`;
+      const color = run.code ? '#b1004b' : (block.kind[0] === 'h' ? headColor : textColor);
+      ctx.font = font;
       for (const word of run.text.split(/(\s+)/)) {
         if (word === '') continue;
         const wWidth = ctx.measureText(word).width;
-        if (cx + wWidth > x + maxWidth && cx > x + indent) {
-          cy += lineH; cx = x + indent;
+        const cur = lines[lines.length - 1];
+        if (cur.width + wWidth > maxWidth && cur.width > 0) {
+          lines.push({ words: [], width: 0 });
         }
-        ctx.fillText(word, cx, cy);
-        cx += wWidth;
+        const line = lines[lines.length - 1];
+        line.words.push({ text: word, font, color, width: wWidth });
+        line.width += wWidth;
       }
     }
-    cy += lineH;
+    return { lines, lineH, indent, kind: block.kind, size };
+  }
+
+  const laid = blocks.map(layoutBlock);
+  const totalH = laid.reduce((a, b) => a + b.lines.length * b.lineH, 0);
+  let cy = center ? center.cy - totalH / 2 : y;
+  // When centered text is taller than the box, anchor it to the top so the
+  // opening lines stay visible instead of spilling above the shape.
+  if (center && center.maxH != null && totalH > center.maxH) {
+    cy = center.cy - center.maxH / 2;
+  }
+
+  for (const b of laid) {
+    for (let li = 0; li < b.lines.length; li++) {
+      const line = b.lines[li];
+      let cx;
+      if (center) cx = center.cx - line.width / 2;
+      else cx = x + b.indent;
+      // Bullet marker on the first line of a list item.
+      if (b.kind === 'li' && li === 0 && !center) {
+        ctx.fillStyle = textColor;
+        ctx.font = `${b.size}px system-ui, sans-serif`;
+        ctx.fillText('\u2022', x, cy);
+      }
+      for (const word of line.words) {
+        ctx.font = word.font;
+        ctx.fillStyle = word.color;
+        ctx.fillText(word.text, cx, cy);
+        cx += word.width;
+      }
+      cy += b.lineH;
+    }
   }
 }

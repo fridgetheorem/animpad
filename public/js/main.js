@@ -4,11 +4,14 @@ import { Renderer, shapeBounds, arrowHandles, boxHandles, arrowControlPoint, arr
 import { createBoard, createFrame, createShape, normalizeBoard, DEFAULT_FRAME_MS,
   uid, createClip, clipDefaults, CURVES, ANIMATABLE } from './model.js';
 import { timelineTotal, resolveTime, renderScene, composeFrame, shapeAtT } from './playback.js';
-import { frameRegion } from './camera.js';
+import { frameRegion, regionHandles, resizeRegionByHandle } from './camera.js';
 import { drawFlowMarker } from './flow.js';
 import { exportGif, downloadBlob } from './export-gif.js';
 import { exportVideo, videoSupported } from './export-video.js';
 import { markdownToHtml, htmlToMarkdown } from './markdown.js';
+import { setIcon, icon } from './icons.js';
+import { VERSION, BUILD } from './version.js';
+import { getPref, setPref, onPrefChange, getPrefs } from './settings.js';
 import * as store from './storage.js';
 
 const canvas = document.getElementById('canvas');
@@ -29,6 +32,7 @@ const state = {
   scrubbing: false,
   settingRegion: false,
   savedCamera: null,
+  snapGuides: null,     // { vx:[worldX], hy:[worldY] } active alignment guides
 };
 
 /* ---------- Board lifecycle ---------- */
@@ -51,12 +55,21 @@ function loadBoardIntoState(board) {
 }
 
 function init() {
+  initIcons();
+  applyCanvasTheme();
   const lastId = store.lastBoardId();
   const existing = lastId ? store.loadBoard(lastId) : null;
   loadBoardIntoState(existing || createBoard('Untitled board'));
   resetHistory();
+  initSettingsUI();
   // Repaint when a pasted/loaded image finishes decoding.
   setImageLoadCallback(() => { if (!state.playing && !state.scrubbing) draw(); });
+}
+
+// Apply the canvas theme preference to the stage background behind the canvas.
+function applyCanvasTheme() {
+  const dark = getPref('canvasTheme') === 'dark';
+  document.getElementById('stage').style.background = dark ? '#1b1b20' : '#f6f6f4';
 }
 
 /* ---------- Undo / redo ---------- */
@@ -136,6 +149,7 @@ function draw() {
       if (state.selectedIds.has(s.id)) drawMultiHighlight(s);
     }
   }
+  if (state.drag) drawSnapGuides();
   document.getElementById('zoom-indicator').textContent =
     Math.round(renderer.camera.scale * 100) + '%';
 }
@@ -186,7 +200,9 @@ function isSnapTarget(s) {
 
 // Show the frame's output region as a rectangle on the editor canvas.
 // Solid accent for an explicit region, dim dashed for the auto-fit box.
+// Explicit regions also get resize handles.
 function drawRegionOverlay(frame) {
+  if (!getPref('showRegionOverlay')) return;
   const region = frameRegion(frame);
   const p = renderer.worldToScreen(region.x, region.y);
   const w = region.w * renderer.camera.scale;
@@ -209,6 +225,14 @@ function drawRegionOverlay(frame) {
   ctx.textBaseline = 'bottom';
   ctx.fillText(frame.region ? 'output region' : 'auto-fit region', p.x + 4, p.y - 2);
   ctx.restore();
+
+  // Resize handles for an explicit region (editable with the select tool).
+  if (frame.region && state.tool === 'select' && !state.settingRegion) {
+    const pts = regionHandles(frame.region).map((hp) => ({
+      ...renderer.worldToScreen(hp.x, hp.y), kind: hp.kind,
+    }));
+    renderer.drawHandles(pts, pts.map((hp) => hp.kind));
+  }
 }
 
 // Centralized selection setter so the properties panel stays in sync.
@@ -218,6 +242,90 @@ function selectShape(id) {
   state.clipSelId = null;
   updatePropertiesPanel();
   renderFrameTimeline();
+}
+
+/* ---------- Snapping (align + match size) ---------- */
+// While moving/resizing with the select tool, snap the dragged shape to
+// other shapes' edges/centers (position) and dimensions (size). Gated by the
+// 'snapping' preference. Returns adjusted {x,y} (move) and records guide
+// lines in state.snapGuides for drawing.
+
+const SNAP_TOL = 6; // screen px
+
+function snapTolWorld() { return SNAP_TOL / renderer.camera.scale; }
+
+// Candidate alignment lines from all other shapes.
+function collectSnapLines(excludeIds) {
+  const xs = [], ys = [], widths = [], heights = [];
+  for (const s of activeFrame().shapes) {
+    if (excludeIds.has(s.id)) continue;
+    const b = shapeBounds(s);
+    xs.push(b.x, b.x + b.w / 2, b.x + b.w);
+    ys.push(b.y, b.y + b.h / 2, b.y + b.h);
+    widths.push(b.w); heights.push(b.h);
+  }
+  return { xs, ys, widths, heights };
+}
+
+function nearest(value, candidates, tol) {
+  let best = null, bestD = tol;
+  for (const c of candidates) {
+    const d = Math.abs(value - c);
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return best;
+}
+
+// Snap a move. b = current bounds of the dragged shape. Returns { dx, dy }
+// offsets to apply, and sets guide lines.
+function snapMove(b, excludeIds) {
+  state.snapGuides = { vx: [], hy: [] };
+  if (!getPref('snapping')) return { dx: 0, dy: 0 };
+  const tol = snapTolWorld();
+  const { xs, ys } = collectSnapLines(excludeIds);
+  // Try snapping any of left/center/right to a candidate x line.
+  const xTargets = [
+    { edge: b.x, off: 0 },
+    { edge: b.x + b.w / 2, off: b.w / 2 },
+    { edge: b.x + b.w, off: b.w },
+  ];
+  let dx = 0, snappedX = false;
+  for (const t of xTargets) {
+    const hit = nearest(t.edge, xs, tol);
+    if (hit != null) { dx = hit - t.edge; state.snapGuides.vx.push(hit); snappedX = true; break; }
+  }
+  const yTargets = [
+    { edge: b.y, off: 0 },
+    { edge: b.y + b.h / 2, off: b.h / 2 },
+    { edge: b.y + b.h, off: b.h },
+  ];
+  let dy = 0;
+  for (const t of yTargets) {
+    const hit = nearest(t.edge, ys, tol);
+    if (hit != null) { dy = hit - t.edge; state.snapGuides.hy.push(hit); break; }
+  }
+  void snappedX;
+  return { dx, dy };
+}
+
+// Draw snap guide lines currently recorded in state.snapGuides.
+function drawSnapGuides() {
+  const g = state.snapGuides;
+  if (!g || (!g.vx.length && !g.hy.length)) return;
+  const ctx = renderer.ctx;
+  ctx.save();
+  ctx.strokeStyle = '#ff4da6';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  for (const wx of g.vx) {
+    const x = renderer.worldToScreen(wx, 0).x;
+    ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, renderer.viewHeight); ctx.stroke();
+  }
+  for (const wy of g.hy) {
+    const y = renderer.worldToScreen(0, wy).y;
+    ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(renderer.viewWidth, y + 0.5); ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /* ---------- Hit testing ---------- */
@@ -284,6 +392,19 @@ function handleAt(shape, wx, wy) {
   return null;
 }
 
+// If the current frame has an explicit region with a handle under the
+// pointer, return its handle kind. Only in select mode, not region-drawing.
+function regionHandleAt(wx, wy) {
+  const frame = activeFrame();
+  if (!frame.region || state.tool !== 'select' || state.settingRegion) return null;
+  if (!getPref('showRegionOverlay')) return null;
+  const tol = 8 / renderer.camera.scale;
+  for (const h of regionHandles(frame.region)) {
+    if (Math.hypot(wx - h.x, wy - h.y) <= tol) return h;
+  }
+  return null;
+}
+
 // Find the nearest snap anchor to a world point, within tolerance, excluding
 // the given shape id. Returns { shapeId, anchor, x, y } or null.
 function findSnapAnchor(wx, wy, excludeId) {
@@ -306,6 +427,8 @@ function cursorForHandle(kind) {
   switch (kind) {
     case 'nw': case 'se': return 'nwse-resize';
     case 'ne': case 'sw': return 'nesw-resize';
+    case 'n': case 's': return 'ns-resize';
+    case 'e': case 'w': return 'ew-resize';
     case 'tip': case 'tail': return 'grab';
     case 'curve': return 'move';
     default: return 'default';
@@ -320,7 +443,62 @@ function updateHoverCursor(wx, wy) {
   if (state.tool !== 'select') { canvas.style.cursor = 'default'; return; }
   const handle = handleAt(selectedShape(), wx, wy);
   if (handle) { canvas.style.cursor = cursorForHandle(handle.kind); return; }
-  canvas.style.cursor = hitTest(wx, wy) ? 'move' : 'default';
+  const hit = hitTest(wx, wy);
+  if (!hit) {
+    const regionH = regionHandleAt(wx, wy);
+    if (regionH) { canvas.style.cursor = cursorForHandle(regionH.kind); return; }
+  }
+  canvas.style.cursor = hit ? 'move' : 'default';
+}
+
+// Snap a box resize: align the moving corner's edges to other shapes'
+// edges/centers, and snap width/height to match other shapes' sizes. The
+// opposite corner stays fixed (same convention as resizeBoxByCorner).
+function snapResize(shape, kind) {
+  state.snapGuides = { vx: [], hy: [] };
+  if (!getPref('snapping')) return;
+  const tol = snapTolWorld();
+  const ex = new Set([shape.id]);
+  const { xs, ys, widths, heights } = collectSnapLines(ex);
+  const movingRight = kind.includes('e');
+  const movingLeft = kind.includes('w');
+  const movingBottom = kind.includes('s');
+  const movingTop = kind.includes('n');
+  const left = shape.x, right = shape.x + shape.w;
+  const top = shape.y, bottom = shape.y + shape.h;
+
+  // Position alignment of the moving vertical edge.
+  if (movingRight) {
+    const hit = nearest(right, xs, tol);
+    if (hit != null) { shape.w = Math.max(10, hit - left); state.snapGuides.vx.push(hit); }
+  } else if (movingLeft) {
+    const hit = nearest(left, xs, tol);
+    if (hit != null) { shape.w = Math.max(10, right - hit); shape.x = right - shape.w; state.snapGuides.vx.push(hit); }
+  }
+  if (movingBottom) {
+    const hit = nearest(bottom, ys, tol);
+    if (hit != null) { shape.h = Math.max(10, hit - top); state.snapGuides.hy.push(hit); }
+  } else if (movingTop) {
+    const hit = nearest(top, ys, tol);
+    if (hit != null) { shape.h = Math.max(10, bottom - hit); shape.y = bottom - shape.h; state.snapGuides.hy.push(hit); }
+  }
+
+  // Size matching: if no position snap took the width/height, try matching an
+  // existing shape's dimension.
+  if (!state.snapGuides.vx.length) {
+    const hit = nearest(shape.w, widths, tol);
+    if (hit != null) {
+      if (movingLeft) shape.x = right - hit;
+      shape.w = hit;
+    }
+  }
+  if (!state.snapGuides.hy.length) {
+    const hit = nearest(shape.h, heights, tol);
+    if (hit != null) {
+      if (movingTop) shape.y = bottom - hit;
+      shape.h = hit;
+    }
+  }
 }
 
 /* ---------- Tools ---------- */
@@ -428,6 +606,16 @@ canvas.addEventListener('pointerdown', (e) => {
     }
 
     const hit = hitTest(world.x, world.y);
+    // A region handle only matters when not grabbing a shape (handled above)
+    // and not clicking on a shape body.
+    const regionH = !hit ? regionHandleAt(world.x, world.y) : null;
+    if (regionH) {
+      pushHistory();
+      state.drag = { mode: 'resize-region', handle: regionH.kind,
+        orig: { ...activeFrame().region } };
+      canvas.style.cursor = cursorForHandle(regionH.kind);
+      return;
+    }
     selectShape(hit ? hit.id : null);
     if (hit) {
       state.drag = { mode: 'move', startX: world.x, startY: world.y,
@@ -487,6 +675,12 @@ canvas.addEventListener('pointermove', (e) => {
       shape.x2 = d.orig.x2 + dx;
       shape.y2 = d.orig.y2 + dy;
     }
+    // Align-snap against other shapes.
+    const snap = snapMove(shapeBounds(shape), new Set([shape.id]));
+    if (snap.dx || snap.dy) {
+      shape.x += snap.dx; shape.y += snap.dy;
+      if (shape.type === 'arrow') { shape.x2 += snap.dx; shape.y2 += snap.dy; }
+    }
     draw();
   } else if (d.mode === 'draw-box') {
     const s = d.shape;
@@ -524,6 +718,10 @@ canvas.addEventListener('pointermove', (e) => {
   } else if (d.mode === 'resize-box') {
     const shape = selectedShape();
     resizeBoxByCorner(shape, d.handle, world.x, world.y);
+    snapResize(shape, d.handle);
+    draw();
+  } else if (d.mode === 'resize-region') {
+    activeFrame().region = resizeRegionByHandle(d.orig, d.handle, world.x, world.y);
     draw();
   } else if (d.mode === 'draw-region') {
     d.region = {
@@ -562,6 +760,15 @@ canvas.addEventListener('pointerup', (e) => {
     flash(state.selectedIds.size
       ? `${state.selectedIds.size} selected — press Delete to remove`
       : '');
+    return;
+  }
+
+  // Finish resizing an explicit region.
+  if (d.mode === 'resize-region') {
+    state.drag = null;
+    state.snapGuides = null;
+    updateRegionStatus();
+    draw();
     return;
   }
 
@@ -608,6 +815,7 @@ canvas.addEventListener('pointerup', (e) => {
   }
   const wasCreate = d.mode && d.mode.startsWith('draw');
   state.drag = null;
+  state.snapGuides = null;
   if (wasCreate) setTool('select');
   // Restore a hover-appropriate cursor after the drag.
   const pos = getPos(e);
@@ -796,7 +1004,19 @@ function renderFramesRow() {
     label.className = 'fb-label';
     label.textContent = frame.name + ' · ' + dur + 'ms';
     label.title = 'Double-click to rename';
-    label.addEventListener('dblclick', (ev) => { ev.stopPropagation(); startFrameRename(frame, label); });
+    // Distinguish single-click (select frame) from double-click (rename) so
+    // selecting a non-active frame doesn't rebuild the row before dblclick.
+    let clickTimer = null;
+    label.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (clickTimer) return;
+      clickTimer = setTimeout(() => { clickTimer = null; gotoFrame(i); }, 220);
+    });
+    label.addEventListener('dblclick', (ev) => {
+      ev.stopPropagation();
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+      startFrameRename(frame, label);
+    });
     block.appendChild(label);
 
     const del = document.createElement('button');
@@ -820,6 +1040,7 @@ function renderFramesRow() {
 }
 
 function gotoFrame(i) {
+  if (i === state.frameIndex) return; // already here; avoid rebuilding the row
   state.frameIndex = i;
   selectShape(null);
   state.clipSelId = null;
@@ -908,7 +1129,7 @@ function startFrameRename(frame, label) {
 // Render a frame scaled to fit a thumbnail canvas.
 function drawThumbInto(c, frame) {
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#f6f6f4';
+  ctx.fillStyle = renderer.theme().bg;
   ctx.fillRect(0, 0, c.width, c.height);
   if (!frame.shapes.length) return;
   // compute bounds
@@ -943,14 +1164,19 @@ function drawThumbInto(c, frame) {
   ctx.restore();
 }
 
-document.getElementById('btn-add-frame').addEventListener('click', () => {
-  // New frame deep-copies the current frame (shapes + clips) as a starting
-  // point. Each frame is independent after this.
+// Add a new frame. mode 'duplicate' deep-copies the current frame's shapes
+// and clips; mode 'empty' starts blank. The + Frame button uses the
+// user's default; the dropdown lets them pick explicitly.
+function addFrame(mode) {
   pushHistory();
   const current = activeFrame();
   const frame = createFrame('Frame ' + (state.board.frames.length + 1));
-  frame.shapes = current.shapes.map((s) => structuredClone(s));
-  frame.clips = (current.clips || []).map((c) => ({ ...structuredClone(c), id: uid() }));
+  if (mode === 'duplicate') {
+    frame.shapes = current.shapes.map((s) => structuredClone(s));
+    frame.clips = (current.clips || []).map((c) => ({ ...structuredClone(c), id: uid() }));
+    frame.region = current.region ? { ...current.region } : null;
+    frame.margin = current.margin;
+  }
   frame.duration = current.duration || DEFAULT_FRAME_MS;
   state.board.frames.push(frame);
   state.frameIndex = state.board.frames.length - 1;
@@ -960,6 +1186,20 @@ document.getElementById('btn-add-frame').addEventListener('click', () => {
   renderFrameTimeline();
   syncFrameDurationInput();
   draw();
+}
+
+document.getElementById('btn-add-frame').addEventListener('click', () => {
+  addFrame(getPref('newFrameMode'));
+});
+
+// Dropdown: explicit new-frame options.
+const addFrameMenu = document.getElementById('add-frame-dropdown');
+document.getElementById('btn-add-frame-menu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleMenu(addFrameMenu);
+});
+addFrameMenu.querySelectorAll('[data-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => { closeAllMenus(); addFrame(btn.dataset.mode); });
 });
 
 /* ---------- Per-frame duration ---------- */
@@ -976,7 +1216,26 @@ frameDurationInput.addEventListener('change', () => {
   if (v !== activeFrame().duration) pushHistory();
   activeFrame().duration = v;
   frameDurationInput.value = v;
+  renderFramesRow();
   renderFrameTimeline();
+});
+
+// Simplify: trim slack by shrinking each frame's duration to the end of its
+// last clip (keeping a small minimum). Frames with no clips keep a default.
+document.getElementById('btn-simplify').addEventListener('click', () => {
+  const frames = state.board.frames;
+  const targetFor = (f) => {
+    const clips = f.clips || [];
+    const contentEnd = clips.length ? Math.max(...clips.map((c) => c.end)) : 0;
+    return Math.max(50, contentEnd || DEFAULT_FRAME_MS);
+  };
+  if (!frames.some((f) => targetFor(f) !== f.duration)) { flash('Already tight'); return; }
+  pushHistory();
+  for (const f of frames) f.duration = targetFor(f);
+  renderFramesRow();
+  renderFrameTimeline();
+  syncFrameDurationInput();
+  flash('Timeline simplified');
 });
 
 /* ---------- Per-frame output region ---------- */
@@ -1010,9 +1269,11 @@ frameMarginInput.addEventListener('change', () => {
 function enterRegionMode() {
   state.settingRegion = true;
   selectShape(null);
+  closeAllMenus();
   btnSetRegion.classList.add('active');
   btnSetRegion.textContent = 'Drawing… (Esc)';
   canvas.style.cursor = 'crosshair';
+  flash('Drag a rectangle on the canvas to set the region (Esc to cancel)');
 }
 
 function exitRegionMode() {
@@ -1120,20 +1381,26 @@ function setPlayheadFraction(f) {
   ftPlayhead.style.left = (f * 100) + '%';
 }
 
-// Drag a clip to move or trim it within the frame.
+// Drag a clip to move or trim it within the frame. Uses absolute cursor->ms
+// mapping from the live track rect each move so it stays accurate even when
+// a trim-r extends the frame duration (which re-lays the track).
 function startClipDrag(ev, clip, mode) {
   ev.preventDefault();
   if (state.playing) return;
   selectClip(clip.id);
-  const rect = ftTracks.getBoundingClientRect();
-  const dur = activeFrame().duration || DEFAULT_FRAME_MS;
-  const msPerPx = dur / rect.width;
   const startX = ev.clientX;
   const orig = { start: clip.start, end: clip.end };
   ev.currentTarget.setPointerCapture?.(ev.pointerId);
   pushHistory();
+  const snap = (ms) => Math.round(ms / 25) * 25;
   const onMove = (e) => {
-    const dMs = Math.round(((e.clientX - startX) * msPerPx) / 25) * 25;
+    const frame = activeFrame();
+    const rect = ftTracks.getBoundingClientRect();
+    const dur = frame.duration || DEFAULT_FRAME_MS;
+    // Cursor and the grab origin expressed in ms on the current layout.
+    const cursorMs = ((e.clientX - rect.left) / rect.width) * dur;
+    const originMs = ((startX - rect.left) / rect.width) * dur;
+    const dMs = snap(cursorMs - originMs);
     if (mode === 'move') {
       const span = orig.end - orig.start;
       clip.start = Math.max(0, Math.min(dur - span, orig.start + dMs));
@@ -1141,13 +1408,22 @@ function startClipDrag(ev, clip, mode) {
     } else if (mode === 'trim-l') {
       clip.start = Math.max(0, Math.min(clip.end - 50, orig.start + dMs));
     } else if (mode === 'trim-r') {
-      clip.end = Math.min(dur, Math.max(clip.start + 50, orig.end + dMs));
+      // Right handle is the primary way to change an effect's length. Dragging
+      // the cursor past the frame end extends the frame duration (handles over
+      // manual entry), leaving slack that Simplify can trim later.
+      const want = Math.max(clip.start + 50, snap(cursorMs));
+      if (want > frame.duration) {
+        frame.duration = want;
+        syncFrameDurationInput();
+        renderFramesRow();
+      }
+      clip.end = Math.min(frame.duration, want);
     }
     renderFrameTimeline();
-    renderAtTime(frameStartMs(state.frameIndex) + (state.playheadT || 0) * dur);
+    renderAtTime(frameStartMs(state.frameIndex) + (state.playheadT || 0) * (frame.duration || dur));
     updateClipEditor();
   };
-  const onUp = (e) => {
+  const onUp = () => {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
   };
@@ -1223,16 +1499,16 @@ function startPlayback(mode) {
   state.playing = true;
   state.savedCamera = { ...renderer.camera };
   selectShape(null);
-  btnPlay.textContent = mode === 'all' ? '\u25a0 Stop' : '\u25b6 Play';
-  btnPlayFrame.textContent = mode === 'frame' ? '\u25a0 Stop' : '\u25b6 Frame';
+  setIcon(btnPlay, mode === 'all' ? 'stop' : 'play');
+  setIcon(btnPlayFrame, mode === 'frame' ? 'stop' : 'playFrame');
   playStart = performance.now();
   requestAnimationFrame(playTick);
 }
 
 function stopPlayback() {
   state.playing = false;
-  btnPlay.textContent = '\u25b6 Play';
-  btnPlayFrame.textContent = '\u25b6 Frame';
+  setIcon(btnPlay, 'play');
+  setIcon(btnPlayFrame, 'playFrame');
   setPlayheadFraction(0);
   if (state.savedCamera) renderer.camera = state.savedCamera;
   renderFramesRow();
@@ -1257,12 +1533,56 @@ function playTick(now) {
   requestAnimationFrame(playTick);
 }
 
+/* ---------- Dropdown menus (split buttons) ---------- */
+
+function closeAllMenus() {
+  document.querySelectorAll('.menu').forEach((m) => m.classList.add('hidden'));
+}
+
+function toggleMenu(menu) {
+  const wasOpen = !menu.classList.contains('hidden');
+  closeAllMenus();
+  if (!wasOpen) menu.classList.remove('hidden');
+}
+
+// Click outside any split button closes open menus.
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.split-btn')) closeAllMenus();
+});
+
+// Camera drawer and export dropdown toggles.
+const cameraMenu = document.getElementById('camera-dropdown');
+document.getElementById('btn-camera').addEventListener('click', (e) => {
+  e.stopPropagation();
+  syncRegionControls();
+  toggleMenu(cameraMenu);
+});
+const exportMenu = document.getElementById('export-dropdown');
+document.getElementById('btn-export').addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleMenu(exportMenu);
+});
+
 /* ---------- Toolbar + top bar wiring ---------- */
 
 document.querySelectorAll('.tool').forEach((el) => {
   el.addEventListener('click', () => setTool(el.dataset.tool));
 });
 setTool('select');
+
+// Populate button icons from the icon dictionary (avoids raw escape glyphs
+// rendering as text on first paint).
+function initIcons() {
+  document.querySelectorAll('[data-icon]').forEach((el) => {
+    el.innerHTML = icon(el.dataset.icon);
+  });
+  setIcon(btnPlay, 'play');
+  setIcon(btnPlayFrame, 'playFrame');
+  document.getElementById('btn-settings').innerHTML = icon('gear');
+  document.getElementById('btn-camera').innerHTML = icon('camera');
+  document.getElementById('btn-export').innerHTML = icon('download');
+  document.getElementById('btn-add-frame-menu').innerHTML = icon('caret');
+}
 
 document.getElementById('btn-save').addEventListener('click', () => {
   store.saveBoard(state.board);
@@ -1369,6 +1689,7 @@ const propsPanel = document.getElementById('properties');
 const propEmpty = propsPanel.querySelector('.prop-empty');
 const propArrow = document.getElementById('prop-arrow');
 const propShape = document.getElementById('prop-shape');
+const propText = document.getElementById('prop-text');
 const propAnim = document.getElementById('prop-anim');
 const propEffects = document.getElementById('prop-effects');
 const shapeFill = document.getElementById('shape-fill');
@@ -1438,9 +1759,12 @@ function updatePropertiesPanel() {
   propsPanel.classList.remove('hidden');
   const isArrow = shape.type === 'arrow';
   const hasColors = shape.type === 'note' || shape.type === 'rect' || shape.type === 'ellipse';
+  // Any text-bearing shape (box shapes + plain text) can use markdown.
+  const hasText = hasColors || shape.type === 'text';
 
   propArrow.classList.toggle('hidden', !isArrow);
   propShape.classList.toggle('hidden', !hasColors);
+  propText.classList.toggle('hidden', !hasText);
   propAnim.classList.remove('hidden');     // all shapes can tween
   propEffects.classList.remove('hidden');  // all shapes can take effects
   propEmpty.classList.add('hidden');
@@ -1448,6 +1772,8 @@ function updatePropertiesPanel() {
   if (hasColors) {
     shapeFill.value = normalizeColor(shape.fill, '#cccccc');
     shapeStroke.value = normalizeColor(shape.stroke, '#333333');
+  }
+  if (hasText) {
     shapeTextMode.value = shape.textMode || 'plain';
   }
   if (isArrow) {
@@ -1641,6 +1967,45 @@ shapeTextMode.addEventListener('change', () => {
   renderFrameTimeline();
 });
 
+/* ---------- Settings / preferences pane ---------- */
+
+const settingsModal = document.getElementById('settings-modal');
+
+function initSettingsUI() {
+  // Version + build stamp.
+  document.getElementById('about-version').textContent = VERSION;
+  document.getElementById('about-build').textContent = BUILD;
+
+  document.getElementById('btn-settings').addEventListener('click', openSettings);
+  settingsModal.querySelectorAll('[data-close]').forEach((el) =>
+    el.addEventListener('click', () => settingsModal.classList.add('hidden')));
+
+  const themeSel = document.getElementById('pref-canvas-theme');
+  const snapChk = document.getElementById('pref-snapping');
+  const newFrameSel = document.getElementById('pref-new-frame');
+  const regionChk = document.getElementById('pref-region-overlay');
+
+  themeSel.addEventListener('change', () => setPref('canvasTheme', themeSel.value));
+  snapChk.addEventListener('change', () => setPref('snapping', snapChk.checked));
+  newFrameSel.addEventListener('change', () => setPref('newFrameMode', newFrameSel.value));
+  regionChk.addEventListener('change', () => setPref('showRegionOverlay', regionChk.checked));
+
+  // React to preference changes (also covers programmatic changes).
+  onPrefChange((key) => {
+    if (key === 'canvasTheme') { applyCanvasTheme(); draw(); }
+    if (key === 'showRegionOverlay') draw();
+  });
+}
+
+function openSettings() {
+  const p = getPrefs();
+  document.getElementById('pref-canvas-theme').value = p.canvasTheme;
+  document.getElementById('pref-snapping').checked = p.snapping;
+  document.getElementById('pref-new-frame').value = p.newFrameMode;
+  document.getElementById('pref-region-overlay').checked = p.showRegionOverlay;
+  settingsModal.classList.remove('hidden');
+}
+
 /* ---------- GIF export ---------- */
 
 const exportOverlay = document.getElementById('export-overlay');
@@ -1648,6 +2013,7 @@ const exportBar = document.getElementById('export-bar');
 const exportStatus = document.getElementById('export-status');
 
 document.getElementById('btn-export-gif').addEventListener('click', async () => {
+  closeAllMenus();
   if (state.playing) stopPlayback();
   exportOverlay.classList.remove('hidden');
   exportBar.style.width = '0%';
@@ -1684,6 +2050,7 @@ document.getElementById('btn-export-gif').addEventListener('click', async () => 
 
 // MP4/WebM video export (records the timeline in real time).
 document.getElementById('btn-export-mp4').addEventListener('click', async () => {
+  closeAllMenus();
   if (state.playing) stopPlayback();
   if (!videoSupported()) { flash('Video export not supported here'); return; }
   exportOverlay.classList.remove('hidden');

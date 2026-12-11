@@ -18,37 +18,22 @@
       <div class="topbar-actions">
         <button id="btn-projects" class="btn" title="Open projects">Projects</button>
         <button id="btn-save" class="btn" title="Save board">Save</button>
+        <button id="btn-settings" class="btn btn-icon" title="Settings / preferences"></button>
       </div>
     </header>
 
     <div id="main">
       <!-- Left tool palette -->
       <aside id="toolbar">
-        <button class="tool" data-tool="select" title="Select / move (V)">
-          <span class="tool-glyph">⤢</span>
-        </button>
-        <button class="tool" data-tool="marquee" title="Region select (M)">
-          <span class="tool-glyph">⬚</span>
-        </button>
-        <button class="tool" data-tool="note" title="Sticky note (N)">
-          <span class="tool-glyph">▢</span>
-        </button>
-        <button class="tool" data-tool="rect" title="Rectangle (R)">
-          <span class="tool-glyph">▭</span>
-        </button>
-        <button class="tool" data-tool="ellipse" title="Ellipse (O)">
-          <span class="tool-glyph">◯</span>
-        </button>
-        <button class="tool" data-tool="text" title="Text (T)">
-          <span class="tool-glyph">T</span>
-        </button>
-        <button class="tool" data-tool="arrow" title="Arrow / connector (A)">
-          <span class="tool-glyph">↗</span>
-        </button>
+        <button class="tool" data-tool="select" data-icon="select" title="Select / move (V)"></button>
+        <button class="tool" data-tool="marquee" data-icon="marquee" title="Region select (M)"></button>
+        <button class="tool" data-tool="note" data-icon="note" title="Sticky note (N)"></button>
+        <button class="tool" data-tool="rect" data-icon="rect" title="Rectangle (R)"></button>
+        <button class="tool" data-tool="ellipse" data-icon="ellipse" title="Ellipse (O)"></button>
+        <button class="tool" data-tool="text" data-icon="text" title="Text (T)"></button>
+        <button class="tool" data-tool="arrow" data-icon="arrow" title="Arrow / connector (A)"></button>
         <div class="tool-sep"></div>
-        <button class="tool" data-tool="delete" title="Delete selection (Del)">
-          <span class="tool-glyph">🗑</span>
-        </button>
+        <button class="tool" data-tool="delete" data-icon="trash" title="Delete selection (Del)"></button>
       </aside>
 
       <!-- Canvas stage -->
@@ -64,14 +49,6 @@
 
         <!-- Fill/stroke colors for box-like shapes (note/rect/ellipse) -->
         <div id="prop-shape" class="hidden">
-          <h3>Text</h3>
-          <label class="prop-row">
-            <span>Format</span>
-            <select id="shape-textmode">
-              <option value="plain">Plain text</option>
-              <option value="markdown">Markdown</option>
-            </select>
-          </label>
           <h3>Colors</h3>
           <label class="prop-row">
             <span>Fill</span>
@@ -81,6 +58,18 @@
           <label class="prop-row">
             <span>Border</span>
             <input type="color" id="shape-stroke" value="#333333" />
+          </label>
+        </div>
+
+        <!-- Text formatting: available for every text-bearing shape -->
+        <div id="prop-text" class="hidden">
+          <h3>Text</h3>
+          <label class="prop-row">
+            <span>Format</span>
+            <select id="shape-textmode">
+              <option value="plain">Plain text</option>
+              <option value="markdown">Markdown</option>
+            </select>
           </label>
         </div>
 
@@ -98,7 +87,7 @@
           <h3>Animate (this frame)</h3>
           <label class="prop-row">
             <input type="checkbox" id="anim-enabled" />
-            <span>Tween start \u2192 end</span>
+            <span>Tween start &#8594; end</span>
           </label>
           <div id="anim-fields">
             <label class="prop-row">
@@ -177,25 +166,51 @@
     <footer id="timeline">
       <div class="timeline-header">
         <span class="timeline-title">Timeline</span>
-        <button id="btn-add-frame" class="btn btn-sm">+ Frame</button>
-        <button id="btn-play" class="btn btn-sm" title="Play all frames">\u25b6 Play</button>
-        <button id="btn-play-frame" class="btn btn-sm" title="Play current frame only">\u25b6 Frame</button>
+
+        <!-- New frame: default duplicates; dropdown offers an empty frame -->
+        <div class="split-btn" id="add-frame-split">
+          <button id="btn-add-frame" class="btn btn-sm" title="New frame (duplicate current)">+ Frame</button>
+          <button id="btn-add-frame-menu" class="btn btn-sm split-caret" title="New frame options"></button>
+          <div class="menu hidden" id="add-frame-dropdown">
+            <button data-mode="duplicate" class="menu-item">Duplicate current</button>
+            <button data-mode="empty" class="menu-item">New empty frame</button>
+          </div>
+        </div>
+
+        <button id="btn-play" class="btn btn-sm icon-btn" title="Play all frames"></button>
+        <button id="btn-play-frame" class="btn btn-sm icon-btn" title="Play current frame only"></button>
         <div class="timeline-spacer"></div>
-        <label class="dur-label" title="Current frame duration (ms)">
+
+        <label class="dur-label" title="Current frame duration (ms). Drag the frame block edge for primary control.">
           Frame length
           <input id="frame-duration" type="number" min="50" step="50" value="900" /> ms
         </label>
+        <button id="btn-simplify" class="btn btn-sm" title="Trim slack: snap each frame to its last clip's end">Simplify</button>
         <div class="field-sep"></div>
-        <label class="dur-label" title="Auto-fit margin (world units)">
-          Margin
-          <input id="frame-margin" type="number" min="0" step="10" value="60" />
-        </label>
-        <button id="btn-set-region" class="btn btn-sm" title="Drag a rectangle on the canvas to set this frame's output region">Set region</button>
-        <button id="btn-clear-region" class="btn btn-sm" title="Revert to auto-fit">Clear region</button>
-        <span id="region-status" class="region-status">auto-fit</span>
-        <div class="field-sep"></div>
-        <button id="btn-export-gif" class="btn btn-sm" title="Export all frames as GIF">Export GIF</button>
-        <button id="btn-export-mp4" class="btn btn-sm" title="Export all frames as video">Export MP4</button>
+
+        <!-- Camera controls: collapsed into a drawer -->
+        <div class="split-btn" id="camera-split">
+          <button id="btn-camera" class="btn btn-sm icon-btn" title="Camera / output region"></button>
+          <div class="menu hidden wide" id="camera-dropdown">
+            <div class="menu-section">Output region</div>
+            <label class="menu-row" title="Auto-fit margin (world units)">
+              <span>Margin</span>
+              <input id="frame-margin" type="number" min="0" step="10" value="60" />
+            </label>
+            <button id="btn-set-region" class="menu-item" title="Drag a rectangle on the canvas to set this frame's output region">Set region</button>
+            <button id="btn-clear-region" class="menu-item" title="Revert to auto-fit">Clear region</button>
+            <div class="menu-row"><span>Status</span><span id="region-status" class="region-status">auto-fit</span></div>
+          </div>
+        </div>
+
+        <!-- Export: one button, dropdown for formats -->
+        <div class="split-btn" id="export-split">
+          <button id="btn-export" class="btn btn-sm icon-btn" title="Export"></button>
+          <div class="menu hidden" id="export-dropdown">
+            <button id="btn-export-gif" class="menu-item" title="Export all frames as GIF">Export GIF</button>
+            <button id="btn-export-mp4" class="menu-item" title="Export all frames as video">Export MP4 / WebM</button>
+          </div>
+        </div>
       </div>
 
       <!-- Frames row: each frame a block sized by its duration; drag edges to resize -->
@@ -226,11 +241,62 @@
     </div>
   </div>
 
+  <!-- Settings / preferences modal -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-body">
+      <div class="modal-head">
+        <h2>Settings</h2>
+        <button class="btn btn-sm" data-close>Close</button>
+      </div>
+
+      <div class="settings-section">
+        <h3>Appearance</h3>
+        <label class="settings-row">
+          <span>Canvas theme</span>
+          <select id="pref-canvas-theme">
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="settings-section">
+        <h3>Editing</h3>
+        <label class="settings-row">
+          <span>Snap to align / match size</span>
+          <input type="checkbox" id="pref-snapping" />
+        </label>
+        <label class="settings-row">
+          <span>New frame default</span>
+          <select id="pref-new-frame">
+            <option value="duplicate">Duplicate current</option>
+            <option value="empty">Empty frame</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="settings-section">
+        <h3>Optional visuals</h3>
+        <label class="settings-row">
+          <span>Show output-region overlay</span>
+          <input type="checkbox" id="pref-region-overlay" />
+        </label>
+      </div>
+
+      <div class="settings-section about">
+        <h3>About</h3>
+        <div class="about-row"><span>Version</span><span id="about-version"></span></div>
+        <div class="about-row"><span>Build</span><span id="about-build"></span></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Export progress overlay -->
   <div id="export-overlay" class="modal hidden">
     <div class="modal-backdrop"></div>
     <div class="modal-body export-body">
-      <h2>Exporting GIF…</h2>
+      <h2>Exporting…</h2>
       <div class="progress-track"><div id="export-bar" class="progress-bar"></div></div>
       <div id="export-status" class="proj-meta"></div>
     </div>
