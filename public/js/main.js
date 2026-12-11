@@ -12,6 +12,7 @@ import { markdownToHtml, htmlToMarkdown } from './markdown.js';
 import { setIcon, icon } from './icons.js';
 import { VERSION, BUILD } from './version.js';
 import { getPref, setPref, onPrefChange, getPrefs } from './settings.js';
+import { watchVersion } from './version-watch.js';
 import * as store from './storage.js';
 
 const canvas = document.getElementById('canvas');
@@ -62,6 +63,9 @@ function init() {
   loadBoardIntoState(existing || createBoard('Untitled board'));
   resetHistory();
   initSettingsUI();
+  // Watch for a newer app build (e.g. after this machine syncs the repo) and
+  // show a reload banner. Default endpoint is /version.json.
+  watchVersion();
   // Repaint when a pasted/loaded image finishes decoding.
   setImageLoadCallback(() => { if (!state.playing && !state.scrubbing) draw(); });
 }
@@ -1972,9 +1976,18 @@ shapeTextMode.addEventListener('change', () => {
 const settingsModal = document.getElementById('settings-modal');
 
 function initSettingsUI() {
-  // Version + build stamp.
+  // Version + build stamp. Start with the compile-time constants, then refine
+  // with the live server build id if the endpoint is reachable.
   document.getElementById('about-version').textContent = VERSION;
   document.getElementById('about-build').textContent = BUILD;
+  fetch('/version.json', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((info) => {
+      if (!info) return;
+      if (info.version) document.getElementById('about-version').textContent = info.version;
+      if (info.build) document.getElementById('about-build').textContent = info.build;
+    })
+    .catch(() => { /* offline / no endpoint: keep the static stamp */ });
 
   document.getElementById('btn-settings').addEventListener('click', openSettings);
   settingsModal.querySelectorAll('[data-close]').forEach((el) =>
