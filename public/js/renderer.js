@@ -132,11 +132,13 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // Text content: plain (wrapped) or markdown (styled runs).
+    // Text content: plain (wrapped) or markdown (styled runs). Text color
+    // contrasts with whatever sits behind it: the shape's own fill when it has
+    // one, otherwise the canvas background.
     if (s.text) {
       ctx.textBaseline = 'top';
-      const textColor = this.theme().text;
-      const headColor = this.theme().textDim;
+      const bg = (s.fill && s.fill !== 'transparent') ? s.fill : this.theme().bg;
+      const { text: textColor, head: headColor } = contrastText(bg);
       // Circular/elliptical shapes read best when text is centered within the
       // box rather than anchored at the top-left corner.
       const centered = s.type === 'ellipse';
@@ -357,6 +359,50 @@ export function syncArrowBindings(shapes) {
   }
 }
 
+// Pick readable text colors for a given background color. Uses relative
+// luminance (WCAG) to decide dark-on-light vs light-on-dark. Returns the body
+// `text` color and a slightly stronger `head` color for markdown headings.
+export function contrastText(bg) {
+  const rgb = parseColor(bg);
+  const lum = rgb ? relLuminance(rgb) : 1;
+  // Threshold ~0.5 reads well for the mid-tone fills this app uses.
+  return lum > 0.5
+    ? { text: '#222222', head: '#111111' }
+    : { text: '#f4f4f6', head: '#ffffff' };
+}
+
+// Parse #rgb/#rrggbb and rgb()/rgba() into {r,g,b} (0..255). Returns null for
+// 'transparent' or anything unrecognized.
+function parseColor(c) {
+  if (!c || c === 'transparent') return null;
+  const s = String(c).trim();
+  let m = /^#([0-9a-f]{3})$/i.exec(s);
+  if (m) {
+    const h = m[1];
+    return { r: parseInt(h[0] + h[0], 16), g: parseInt(h[1] + h[1], 16), b: parseInt(h[2] + h[2], 16) };
+  }
+  m = /^#([0-9a-f]{6})$/i.exec(s);
+  if (m) {
+    const h = m[1];
+    return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16) };
+  }
+  m = /^rgba?\(([^)]+)\)$/i.exec(s);
+  if (m) {
+    const parts = m[1].split(',').map((v) => parseFloat(v));
+    if (parts.length >= 3) return { r: parts[0], g: parts[1], b: parts[2] };
+  }
+  return null;
+}
+
+// WCAG relative luminance, 0 (black) .. 1 (white).
+function relLuminance({ r, g, b }) {
+  const lin = (v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   r = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
   ctx.beginPath();
@@ -402,6 +448,9 @@ function wrapLines(ctx, text, maxWidth) {
 function drawMarkdown(ctx, src, x, y, maxWidth, scale, textColor = '#222', headColor = '#111', center = null) {
   const base = 14 * scale;
   const blocks = parseMarkdown(src);
+  // Light body text implies a dark background: use a lighter code accent so
+  // inline code stays legible either way.
+  const codeColor = headColor === '#ffffff' ? '#ff8fb0' : '#b1004b';
 
   // Lay a block's runs into positioned words, wrapping within maxWidth.
   // Returns { lines: [{ words:[{text,font,color,width}], width }], lineH, indent }.
@@ -415,7 +464,7 @@ function drawMarkdown(ctx, src, x, y, maxWidth, scale, textColor = '#222', headC
       const weight = run.bold ? '600 ' : '';
       const style = run.italic ? 'italic ' : '';
       const font = `${style}${weight}${size}px ${run.code ? 'monospace' : 'system-ui, sans-serif'}`;
-      const color = run.code ? '#b1004b' : (block.kind[0] === 'h' ? headColor : textColor);
+      const color = run.code ? codeColor : (block.kind[0] === 'h' ? headColor : textColor);
       ctx.font = font;
       for (const word of run.text.split(/(\s+)/)) {
         if (word === '') continue;
