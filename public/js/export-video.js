@@ -42,7 +42,8 @@ export async function exportVideo(board, opts = {}) {
   if (opts.theme && opts.theme !== 'view') renderer.setThemeOverride(opts.theme);
 
   const frames = board.frames;
-  const totalMs = timelineTotal(frames);
+  const td = opts.transition || {};
+  const totalMs = timelineTotal(frames, td);
 
   const mime = pickMime();
   const stream = off.captureStream(fps);
@@ -57,8 +58,8 @@ export async function exportVideo(board, opts = {}) {
   await new Promise((resolve) => {
     function tick(now) {
       const t = now - started;
-      if (t >= totalMs) { renderScene(renderer, frames, totalMs - 1); resolve(); return; }
-      renderScene(renderer, frames, t);
+      if (t >= totalMs) { renderScene(renderer, frames, totalMs - 1, td); resolve(); return; }
+      renderScene(renderer, frames, t, td);
       onProgress({ phase: 'record', value: t / totalMs });
       requestAnimationFrame(tick);
     }

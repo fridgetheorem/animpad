@@ -13,6 +13,8 @@ export const DEFAULTS = {
   newFrameMode: 'duplicate', // 'duplicate' | 'empty' default for + Frame
   showRegionOverlay: true,   // draw the output-region rectangle on the canvas
   palette: [...DEFAULT_PALETTE], // editable color swatches in the pickers
+  transitionType: 'none',    // default inter-frame transition: none|fade|tween
+  transitionMs: 400,         // default transition duration (ms)
 };
 
 let prefs = load();

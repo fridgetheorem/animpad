@@ -40,7 +40,8 @@ export async function exportGif(board, opts = {}) {
   const bg = renderer.theme().bg;
 
   const frames = board.frames;
-  const totalMs = timelineTotal(frames);
+  const td = opts.transition || {};
+  const totalMs = timelineTotal(frames, td);
   const frameCount = Math.max(1, Math.round((totalMs / 1000) * fps));
   const delayMs = Math.round(1000 / fps);
 
@@ -55,7 +56,7 @@ export async function exportGif(board, opts = {}) {
 
   for (let i = 0; i < frameCount; i++) {
     const timeMs = (i / frameCount) * totalMs;
-    renderScene(renderer, frames, timeMs);
+    renderScene(renderer, frames, timeMs, td);
     gif.addFrame(renderer.ctx, { copy: true, delay: delayMs });
     onProgress({ phase: 'render', value: (i + 1) / frameCount });
   }

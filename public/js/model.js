@@ -99,7 +99,19 @@ export function createFrame(name) {
     duration: DEFAULT_FRAME_MS,
     region: null,
     margin: DEFAULT_MARGIN,
+    // Transition INTO this frame from the previous one (ignored on frame 0).
+    // type 'default' defers to the app/preference default; extensible.
+    transition: defaultTransition(),
   };
+}
+
+// Available transition types, keyed by name. Extend this list to add more.
+// 'default' is a sentinel meaning "use the preference default".
+export const TRANSITIONS = ['none', 'fade', 'tween'];
+export const DEFAULT_TRANSITION_MS = 400;
+
+export function defaultTransition() {
+  return { type: 'default', duration: null }; // null duration -> use default
 }
 
 // Current on-disk/export schema version for a board. Bump when the shape of
@@ -136,6 +148,14 @@ export function normalizeBoard(board) {
     if (!Array.isArray(frame.clips)) frame.clips = [];
     if (frame.region === undefined) frame.region = null;
     if (typeof frame.margin !== 'number') frame.margin = DEFAULT_MARGIN;
+    if (!frame.transition || typeof frame.transition !== 'object') {
+      frame.transition = defaultTransition();
+    } else {
+      if (typeof frame.transition.type !== 'string') frame.transition.type = 'default';
+      if (frame.transition.duration !== null && typeof frame.transition.duration !== 'number') {
+        frame.transition.duration = null;
+      }
+    }
     for (const s of frame.shapes) {
       if (!s.id) s.id = uid();
       if (typeof s.type !== 'string') s.type = 'rect';

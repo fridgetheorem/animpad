@@ -3,7 +3,7 @@ import { Renderer, shapeBounds, arrowHandles, boxHandles, arrowControlPoint, arr
   shapeAnchors, syncArrowBindings, setImageLoadCallback } from './renderer.js';
 import { createBoard, createFrame, createShape, normalizeBoard, DEFAULT_FRAME_MS,
   uid, createClip, clipDefaults, CURVES, ANIMATABLE } from './model.js';
-import { timelineTotal, resolveTime, renderScene, composeFrame, shapeAtT } from './playback.js';
+import { timelineTotal, resolveTime, renderScene, composeFrame, shapeAtT, frameOffsets } from './playback.js';
 import { frameRegion, regionHandles, resizeRegionByHandle } from './camera.js';
 import { drawFlowMarker } from './flow.js';
 import { exportGif, downloadBlob } from './export-gif.js';
@@ -1695,14 +1695,19 @@ function startClipDrag(ev, clip, mode, el) {
 }
 
 function frameStartMs(index) {
-  let ms = 0;
-  for (let i = 0; i < index; i++) ms += state.board.frames[i].duration || DEFAULT_FRAME_MS;
-  return ms;
+  // Account for any transition segments inserted before this frame.
+  return frameOffsets(state.board.frames, transitionDefaults())[index] || 0;
+}
+
+// The default inter-frame transition from preferences, used wherever a frame's
+// transition is left on 'default'.
+function transitionDefaults() {
+  return { type: getPref('transitionType'), duration: getPref('transitionMs') };
 }
 
 // Render the scene at a GLOBAL time.
 function renderAtTime(timeMs) {
-  renderScene(renderer, state.board.frames, timeMs);
+  renderScene(renderer, state.board.frames, timeMs, transitionDefaults());
 }
 
 // Scrub by clicking/dragging on the ruler or tracks (current frame only).
@@ -1757,7 +1762,7 @@ function startPlayback(mode) {
     playRange = { from: frameStartMs(state.frameIndex),
       to: frameStartMs(state.frameIndex) + (activeFrame().duration || DEFAULT_FRAME_MS), mode };
   } else {
-    playRange = { from: 0, to: timelineTotal(frames), mode };
+    playRange = { from: 0, to: timelineTotal(frames, transitionDefaults()), mode };
   }
   state.playing = true;
   state.savedCamera = { ...renderer.camera };
@@ -1785,14 +1790,16 @@ function playTick(now) {
   if (t >= playRange.to) { renderAtTime(playRange.to - 1); stopPlayback(); return; }
   renderAtTime(t);
   // Keep frames-row highlight + local playhead in sync.
-  const { frameIndex, localT } = resolveTime(state.board.frames, t);
+  const r = resolveTime(state.board.frames, t, transitionDefaults());
+  const frameIndex = r.frameIndex;
   if (frameIndex !== state.frameIndex) {
     state.frameIndex = frameIndex;
     renderFramesRow();
     renderFrameTimeline();
     syncFrameDurationInput();
   }
-  setPlayheadFraction(localT);
+  // During a transition the local playhead sits at the boundary.
+  setPlayheadFraction(r.kind === 'transition' ? (r.toIndex === frameIndex ? 0 : 1) : r.localT);
   requestAnimationFrame(playTick);
 }
 
@@ -2385,6 +2392,8 @@ function initSettingsUI() {
   const snapChk = document.getElementById('pref-snapping');
   const newFrameSel = document.getElementById('pref-new-frame');
   const regionChk = document.getElementById('pref-region-overlay');
+  const transTypeSel = document.getElementById('pref-transition-type');
+  const transMsInput = document.getElementById('pref-transition-ms');
 
   themeSel.addEventListener('change', () => setPref('canvasTheme', themeSel.value));
   exportThemeSel.addEventListener('change', () => setPref('exportTheme', exportThemeSel.value));
@@ -2395,6 +2404,10 @@ function initSettingsUI() {
   snapChk.addEventListener('change', () => setPref('snapping', snapChk.checked));
   newFrameSel.addEventListener('change', () => setPref('newFrameMode', newFrameSel.value));
   regionChk.addEventListener('change', () => setPref('showRegionOverlay', regionChk.checked));
+  transTypeSel.addEventListener('change', () => setPref('transitionType', transTypeSel.value));
+  transMsInput.addEventListener('change', () => {
+    setPref('transitionMs', Math.max(0, Number(transMsInput.value) || 0));
+  });
 
   document.getElementById('pref-palette-reset').addEventListener('click', () => {
     setPref('palette', [...DEFAULT_PALETTE]);
@@ -2441,6 +2454,8 @@ function openSettings() {
   document.getElementById('pref-snapping').checked = p.snapping;
   document.getElementById('pref-new-frame').value = p.newFrameMode;
   document.getElementById('pref-region-overlay').checked = p.showRegionOverlay;
+  document.getElementById('pref-transition-type').value = p.transitionType;
+  document.getElementById('pref-transition-ms').value = p.transitionMs;
   renderPaletteEditor();
   settingsModal.classList.remove('hidden');
 }
@@ -2471,6 +2486,7 @@ document.getElementById('btn-export-gif').addEventListener('click', async () => 
       height: h,
       fps: 20,
       theme: getPref('exportTheme'),
+      transition: transitionDefaults(),
       onProgress: ({ phase, value }) => {
         // Rendering is the first half, encoding the second half of the bar.
         const pct = phase === 'render' ? value * 50 : 50 + value * 50;
@@ -2506,6 +2522,7 @@ document.getElementById('btn-export-mp4').addEventListener('click', async () => 
     const { blob, ext } = await exportVideo(state.board, {
       width: w, height: h, fps: 30,
       theme: getPref('exportTheme'),
+      transition: transitionDefaults(),
       onProgress: ({ value }) => {
         exportBar.style.width = (value * 100).toFixed(0) + '%';
         exportStatus.textContent = 'Recording… ' + Math.round(value * 100) + '%';

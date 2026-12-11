@@ -292,6 +292,22 @@
       </div>
 
       <div class="settings-section">
+        <h3>Frame transitions</h3>
+        <label class="settings-row">
+          <span>Default transition</span>
+          <select id="pref-transition-type">
+            <option value="none">No transition</option>
+            <option value="fade">Fade out + in</option>
+            <option value="tween">Tween</option>
+          </select>
+        </label>
+        <label class="settings-row">
+          <span>Transition length (ms)</span>
+          <input type="number" id="pref-transition-ms" min="0" step="50" />
+        </label>
+      </div>
+
+      <div class="settings-section">
         <h3>Editing</h3>
         <label class="settings-row">
           <span>Autosave</span>

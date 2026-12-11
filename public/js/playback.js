@@ -7,31 +7,71 @@ import { drawFlowMarker } from './flow.js';
 import { DEFAULT_FRAME_MS, ANIMATABLE, applyCurve } from './model.js';
 import { frameRegion, cameraForRegion } from './camera.js';
 import { syncArrowBindings } from './renderer.js';
+import { effectiveTransition, renderTransition } from './transitions.js';
 
 const frameDur = (f) => f.duration || DEFAULT_FRAME_MS;
 
-// Total length = sum of every frame's duration (each plays fully, in order).
-export function timelineTotal(frames) {
-  return frames.reduce((a, f) => a + frameDur(f), 0) || DEFAULT_FRAME_MS;
+// Build the playback timeline as an ordered list of segments. Each frame is a
+// 'frame' segment; between consecutive frames an optional 'transition' segment
+// is inserted when its effective duration > 0. `defaults` = { type, duration }
+// from preferences (how a frame's transition:'default' resolves).
+//   segment = { kind:'frame', frameIndex, start, end }
+//           | { kind:'transition', fromIndex, toIndex, type, start, end }
+export function buildSegments(frames, defaults = {}) {
+  const segs = [];
+  let t = 0;
+  for (let i = 0; i < frames.length; i++) {
+    if (i > 0) {
+      const tr = effectiveTransition(frames[i], defaults);
+      if (tr.duration > 0 && tr.type !== 'none') {
+        segs.push({ kind: 'transition', fromIndex: i - 1, toIndex: i, type: tr.type,
+          start: t, end: t + tr.duration });
+        t += tr.duration;
+      }
+    }
+    const d = frameDur(frames[i]);
+    segs.push({ kind: 'frame', frameIndex: i, start: t, end: t + d });
+    t += d;
+  }
+  return segs;
 }
 
-// Start time (ms) of each frame, length = frames.length + 1 (last = total).
-export function frameOffsets(frames) {
-  const offs = [0];
-  for (const f of frames) offs.push(offs[offs.length - 1] + frameDur(f));
+// Total length = sum of every frame's duration plus every active transition.
+export function timelineTotal(frames, defaults = {}) {
+  const segs = buildSegments(frames, defaults);
+  return segs.length ? segs[segs.length - 1].end : DEFAULT_FRAME_MS;
+}
+
+// Start time (ms) of each frame segment, length = frames.length + 1 (last =
+// total). Used by the editor's per-frame playhead mapping.
+export function frameOffsets(frames, defaults = {}) {
+  const segs = buildSegments(frames, defaults);
+  const offs = [];
+  for (const s of segs) if (s.kind === 'frame') offs.push(s.start);
+  offs.push(timelineTotal(frames, defaults));
   return offs;
 }
 
-// Resolve a global time (ms) to { frameIndex, localMs, localT }.
-export function resolveTime(frames, timeMs) {
-  const offs = frameOffsets(frames);
-  const total = offs[offs.length - 1];
-  const t = Math.max(0, Math.min(total, timeMs));
-  let i = 0;
-  while (i < frames.length - 1 && t >= offs[i + 1]) i++;
-  const localMs = t - offs[i];
-  const dur = frameDur(frames[i]);
-  return { frameIndex: i, localMs, localT: dur > 0 ? Math.min(1, localMs / dur) : 0 };
+// Resolve a global time (ms) to a segment descriptor.
+// For a frame segment: { kind:'frame', frameIndex, localMs, localT }.
+// For a transition:    { kind:'transition', fromIndex, toIndex, type, t }.
+export function resolveTime(frames, timeMs, defaults = {}) {
+  const segs = buildSegments(frames, defaults);
+  const total = segs.length ? segs[segs.length - 1].end : 0;
+  const time = Math.max(0, Math.min(total, timeMs));
+  let seg = segs[0];
+  for (const s of segs) { if (time >= s.start && time < s.end) { seg = s; break; } seg = s; }
+  if (seg.kind === 'transition') {
+    const span = seg.end - seg.start || 1;
+    return { kind: 'transition', fromIndex: seg.fromIndex, toIndex: seg.toIndex,
+      type: seg.type, t: (time - seg.start) / span,
+      // Expose the destination frame so the editor can keep its highlight sane.
+      frameIndex: seg.toIndex };
+  }
+  const dur = frameDur(frames[seg.frameIndex]);
+  const localMs = time - seg.start;
+  return { kind: 'frame', frameIndex: seg.frameIndex, localMs,
+    localT: dur > 0 ? Math.min(1, localMs / dur) : 0 };
 }
 
 // Compute a shape's state at frame-local progress t (0..1): base -> anim.end.
@@ -91,17 +131,25 @@ export function composeFrame(frame, localMs) {
   return { shapes, flows };
 }
 
-// Camera for a frame (region fit to viewport). Per-frame, no cross tween.
-export function cameraAtTime(frames, timeMs, viewW, viewH) {
-  const { frameIndex } = resolveTime(frames, timeMs);
-  return cameraForRegion(frameRegion(frames[frameIndex]), viewW, viewH);
+// Camera for a global time. During a transition the camera is handled by the
+// transition renderer; here we return the destination frame's camera as a
+// reasonable fallback for callers that need a single camera.
+export function cameraAtTime(frames, timeMs, viewW, viewH, defaults = {}) {
+  const r = resolveTime(frames, timeMs, defaults);
+  const idx = r.kind === 'transition' ? r.toIndex : r.frameIndex;
+  return cameraForRegion(frameRegion(frames[idx]), viewW, viewH);
 }
 
-// Render the scene at a global time with a Renderer instance.
-export function renderScene(renderer, frames, timeMs) {
-  const { frameIndex, localMs } = resolveTime(frames, timeMs);
-  const frame = frames[frameIndex];
-  const { shapes, flows } = composeFrame(frame, localMs);
+// Render the scene at a global time with a Renderer instance. Handles both
+// frame segments (compose + draw) and transition segments (delegated).
+export function renderScene(renderer, frames, timeMs, defaults = {}) {
+  const r = resolveTime(frames, timeMs, defaults);
+  if (r.kind === 'transition') {
+    renderTransition(renderer, r.type, frames[r.fromIndex], frames[r.toIndex], r.t);
+    return;
+  }
+  const frame = frames[r.frameIndex];
+  const { shapes, flows } = composeFrame(frame, r.localMs);
   renderer.camera = cameraForRegion(frameRegion(frame), renderer.viewWidth, renderer.viewHeight);
   renderer.clear();
   renderer.drawGrid();
