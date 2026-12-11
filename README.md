@@ -1,4 +1,4 @@
-\# ANIMPAD
+# ANIMPAD
 
 This tool, animpad, is for doing whiteboard/scratchpad animations and diagrams.
 
@@ -16,5 +16,5 @@ The main features are outlined below:
 * Project management for handling many different boards, all stored locally
 * An interface run through the browser for compatibility.
 
-
-
+## DISCLAIMER
+This tool was built with CLUADE for code generation. Don't deploy to public-facing endpoints.
