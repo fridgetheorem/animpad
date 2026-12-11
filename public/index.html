@@ -50,15 +50,14 @@
         <!-- Fill/stroke colors for box-like shapes (note/rect/ellipse) -->
         <div id="prop-shape" class="hidden">
           <h3>Colors</h3>
-          <label class="prop-row">
+          <div class="prop-row prop-col">
             <span>Fill</span>
-            <input type="color" id="shape-fill" value="#cfe3ff" />
-            <button id="shape-fill-none" class="btn btn-sm" title="No fill">None</button>
-          </label>
-          <label class="prop-row">
+            <div id="shape-fill"></div>
+          </div>
+          <div class="prop-row prop-col">
             <span>Border</span>
-            <input type="color" id="shape-stroke" value="#333333" />
-          </label>
+            <div id="shape-stroke"></div>
+          </div>
         </div>
 
         <!-- Text formatting: available for every text-bearing shape -->
@@ -129,10 +128,10 @@
                 <span>Text</span>
                 <input type="text" id="clip-text" placeholder="e.g. request" />
               </label>
-              <label class="prop-row">
+              <div class="prop-row prop-col">
                 <span>Color</span>
-                <input type="color" id="clip-color" value="#e5484d" />
-              </label>
+                <div id="clip-color"></div>
+              </div>
               <label class="prop-row">
                 <span>Size</span>
                 <input type="range" id="clip-size" min="4" max="40" step="1" />

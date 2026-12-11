@@ -486,6 +486,60 @@ html, body {
 .prop-row input[type="range"] { flex: 1; }
 .prop-row input[type="color"] { width: 36px; height: 24px; background: none; border: 1px solid var(--border); border-radius: 4px; padding: 0; }
 .prop-val { flex: 0 0 34px; text-align: right; color: var(--text-dim); font-size: 11px; }
+
+/* Color picker: label row stacks above the swatch grid */
+.prop-row.prop-col { flex-direction: column; align-items: stretch; gap: 6px; }
+.prop-row.prop-col > span:first-child { flex: none; }
+.cp { position: relative; }
+.cp-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 5px;
+}
+.cp-native {
+  position: absolute; width: 1px; height: 1px; opacity: 0;
+  pointer-events: none; left: 0; bottom: 0;
+}
+.cp-swatch {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cp-swatch:hover { border-color: var(--text); }
+.cp-swatch.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+.cp-none {
+  background:
+    linear-gradient(45deg, transparent 45%, #e5484d 45%, #e5484d 55%, transparent 55%),
+    var(--panel-2);
+}
+.cp-custom {
+  background: var(--panel-2);
+  position: relative;
+  color: var(--text);
+  font-weight: 600;
+}
+.cp-custom.has-color { color: transparent; }
+.cp-custom::after {
+  content: '';
+  position: absolute; right: 2px; bottom: 2px;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+  border: 1px solid rgba(0,0,0,0.3);
+}
 .hidden { display: none; }
 #flow-fields.disabled { opacity: 0.4; pointer-events: none; }
 

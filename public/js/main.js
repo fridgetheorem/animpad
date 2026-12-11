@@ -13,6 +13,7 @@ import { setIcon, icon } from './icons.js';
 import { VERSION, BUILD } from './version.js';
 import { getPref, setPref, onPrefChange, getPrefs } from './settings.js';
 import { watchVersion } from './version-watch.js';
+import { createColorPicker } from './color-picker.js';
 import * as store from './storage.js';
 
 const canvas = document.getElementById('canvas');
@@ -1696,10 +1697,21 @@ const propShape = document.getElementById('prop-shape');
 const propText = document.getElementById('prop-text');
 const propAnim = document.getElementById('prop-anim');
 const propEffects = document.getElementById('prop-effects');
-const shapeFill = document.getElementById('shape-fill');
-const shapeFillNone = document.getElementById('shape-fill-none');
-const shapeStroke = document.getElementById('shape-stroke');
 const shapeTextMode = document.getElementById('shape-textmode');
+
+// Fill / stroke / flow color pickers (swatches + custom). Handlers push undo
+// once per interaction: onInput snapshots the first live change, onChange is
+// the committed swatch/picker selection.
+const shapeFill = createColorPicker(document.getElementById('shape-fill'), {
+  value: '#cfe3ff', allowNone: true,
+  onInput: (c) => applyShapeColor('fill', c, /* live */ true),
+  onChange: (c) => applyShapeColor('fill', c, false),
+});
+const shapeStroke = createColorPicker(document.getElementById('shape-stroke'), {
+  value: '#333333',
+  onInput: (c) => applyShapeColor('stroke', c, true),
+  onChange: (c) => applyShapeColor('stroke', c, false),
+});
 const el = {
   curve: document.getElementById('arrow-curve'),
   curveVal: document.getElementById('arrow-curve-val'),
@@ -1718,7 +1730,6 @@ const el = {
   clipKind: document.getElementById('clip-kind'),
   clipText: document.getElementById('clip-text'),
   clipTextRow: document.getElementById('clip-text-row'),
-  clipColor: document.getElementById('clip-color'),
   clipSize: document.getElementById('clip-size'),
   clipSizeVal: document.getElementById('clip-size-val'),
   clipLoop: document.getElementById('clip-loop'),
@@ -1774,8 +1785,9 @@ function updatePropertiesPanel() {
   propEmpty.classList.add('hidden');
 
   if (hasColors) {
-    shapeFill.value = normalizeColor(shape.fill, '#cccccc');
-    shapeStroke.value = normalizeColor(shape.stroke, '#333333');
+    shapeFill.setValue(shape.fill === 'transparent' ? 'transparent'
+      : normalizeColor(shape.fill, '#cccccc'));
+    shapeStroke.setValue(normalizeColor(shape.stroke, '#333333'));
   }
   if (hasText) {
     shapeTextMode.value = shape.textMode || 'plain';
@@ -1860,7 +1872,7 @@ function updateClipEditor() {
   if (clip.type === 'flow') {
     el.clipKind.value = clip.params.kind;
     el.clipText.value = clip.params.text || '';
-    el.clipColor.value = clip.params.color;
+    clipColorPicker.setValue(clip.params.color);
     el.clipSize.value = clip.params.size;
     el.clipSizeVal.textContent = clip.params.size;
     el.clipLoop.checked = !!clip.params.loop;
@@ -1887,11 +1899,29 @@ function bindClipControl(control, apply) {
 }
 bindClipControl(el.clipKind, (c) => { c.params.kind = el.clipKind.value; });
 bindClipControl(el.clipText, (c) => { c.params.text = el.clipText.value; });
-bindClipControl(el.clipColor, (c) => { c.params.color = el.clipColor.value; });
 bindClipControl(el.clipSize, (c) => { c.params.size = Number(el.clipSize.value); });
 bindClipControl(el.clipLoop, (c) => { c.params.loop = el.clipLoop.checked; });
 bindClipControl(el.clipFadeFrom, (c) => { c.params.from = Number(el.clipFadeFrom.value); });
 bindClipControl(el.clipFadeTo, (c) => { c.params.to = Number(el.clipFadeTo.value); });
+
+// Flow clip color picker (swatches + custom), snapshot once per interaction.
+let clipColorSnapped = false;
+const clipColorPicker = createColorPicker(document.getElementById('clip-color'), {
+  value: '#e5484d',
+  onInput: (c) => {
+    const clip = selectedClip(); if (!clip) return;
+    if (!clipColorSnapped) { pushHistory(); clipColorSnapped = true; }
+    clip.params.color = c;
+    previewClip(clip);
+  },
+  onChange: (c) => {
+    const clip = selectedClip(); if (!clip) return;
+    if (!clipColorSnapped) pushHistory();
+    clipColorSnapped = false;
+    clip.params.color = c;
+    previewClip(clip);
+  },
+});
 
 el.clipDelete.addEventListener('click', () => {
   const clip = selectedClip(); if (!clip) return;
@@ -1934,33 +1964,23 @@ function normalizeColor(c, fallback) {
   return /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback;
 }
 
-let fillSnapped = false, strokeSnapped = false;
-shapeFill.addEventListener('change', () => { fillSnapped = false; });
-shapeFill.addEventListener('input', () => {
+// Apply a shape color from a picker. `live` (onInput, dragging the OS picker)
+// snapshots undo once at the first change; onChange (committed) snapshots if a
+// live drag didn't already. Fill supports 'transparent' (the None swatch).
+let shapeColorSnapped = false;
+function applyShapeColor(prop, color, live) {
   const shape = selectedShape();
   if (!shape) return;
-  if (!fillSnapped) { pushHistory(); fillSnapped = true; }
-  shape.fill = shapeFill.value;
+  if (live) {
+    if (!shapeColorSnapped) { pushHistory(); shapeColorSnapped = true; }
+  } else {
+    if (!shapeColorSnapped) pushHistory();
+    shapeColorSnapped = false;
+  }
+  shape[prop] = color;
   draw();
   renderFrameTimeline();
-});
-shapeStroke.addEventListener('change', () => { strokeSnapped = false; });
-shapeStroke.addEventListener('input', () => {
-  const shape = selectedShape();
-  if (!shape) return;
-  if (!strokeSnapped) { pushHistory(); strokeSnapped = true; }
-  shape.stroke = shapeStroke.value;
-  draw();
-  renderFrameTimeline();
-});
-shapeFillNone.addEventListener('click', () => {
-  const shape = selectedShape();
-  if (!shape) return;
-  pushHistory();
-  shape.fill = 'transparent';
-  draw();
-  renderFrameTimeline();
-});
+}
 
 shapeTextMode.addEventListener('change', () => {
   const shape = selectedShape();
