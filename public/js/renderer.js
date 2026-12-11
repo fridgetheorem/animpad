@@ -1,7 +1,7 @@
 // Canvas renderer with an infinite-canvas camera (pan + zoom).
 // Camera maps world coordinates to screen: screen = (world - offset) * scale.
 import { parseMarkdown, blockScale } from './markdown.js';
-import { canvasTheme } from './settings.js';
+import { canvasTheme, CANVAS_THEMES } from './settings.js';
 
 export class Renderer {
   constructor(canvas) {
@@ -9,10 +9,19 @@ export class Renderer {
     this.ctx = canvas.getContext('2d');
     this.camera = { x: 0, y: 0, scale: 1 }; // x,y = world point at top-left of screen
     this.dpr = window.devicePixelRatio || 1;
+    this.themeOverride = null; // force a theme (e.g. during export); null = follow prefs
     this.resize();
   }
 
-  theme() { return canvasTheme(); }
+  // Force a specific canvas theme by name ('light'|'dark'), or null to follow
+  // the user's canvas-theme preference.
+  setThemeOverride(name) {
+    this.themeOverride = name && CANVAS_THEMES[name] ? name : null;
+  }
+
+  theme() {
+    return this.themeOverride ? CANVAS_THEMES[this.themeOverride] : canvasTheme();
+  }
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();

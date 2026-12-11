@@ -38,6 +38,8 @@ export async function exportVideo(board, opts = {}) {
   off.style.width = width + 'px';
   off.style.height = height + 'px';
   const renderer = new OffscreenRenderer(off, width, height);
+  // Export theme: 'view' follows the user's canvas prefs; else force it.
+  if (opts.theme && opts.theme !== 'view') renderer.setThemeOverride(opts.theme);
 
   const frames = board.frames;
   const totalMs = timelineTotal(frames);

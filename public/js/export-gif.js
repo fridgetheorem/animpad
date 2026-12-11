@@ -35,6 +35,9 @@ export async function exportGif(board, opts = {}) {
   off.style.width = width + 'px';
   off.style.height = height + 'px';
   const renderer = new OffscreenRenderer(off, width, height);
+  // Export theme: 'view' follows the user's canvas prefs; else force it.
+  if (opts.theme && opts.theme !== 'view') renderer.setThemeOverride(opts.theme);
+  const bg = renderer.theme().bg;
 
   const frames = board.frames;
   const totalMs = timelineTotal(frames);
@@ -47,7 +50,7 @@ export async function exportGif(board, opts = {}) {
     width,
     height,
     workerScript: '/vendor/gif.worker.js',
-    background: '#f6f6f4',
+    background: bg,
   });
 
   for (let i = 0; i < frameCount; i++) {

@@ -2014,11 +2014,13 @@ function initSettingsUI() {
     el.addEventListener('click', () => settingsModal.classList.add('hidden')));
 
   const themeSel = document.getElementById('pref-canvas-theme');
+  const exportThemeSel = document.getElementById('pref-export-theme');
   const snapChk = document.getElementById('pref-snapping');
   const newFrameSel = document.getElementById('pref-new-frame');
   const regionChk = document.getElementById('pref-region-overlay');
 
   themeSel.addEventListener('change', () => setPref('canvasTheme', themeSel.value));
+  exportThemeSel.addEventListener('change', () => setPref('exportTheme', exportThemeSel.value));
   snapChk.addEventListener('change', () => setPref('snapping', snapChk.checked));
   newFrameSel.addEventListener('change', () => setPref('newFrameMode', newFrameSel.value));
   regionChk.addEventListener('change', () => setPref('showRegionOverlay', regionChk.checked));
@@ -2033,6 +2035,7 @@ function initSettingsUI() {
 function openSettings() {
   const p = getPrefs();
   document.getElementById('pref-canvas-theme').value = p.canvasTheme;
+  document.getElementById('pref-export-theme').value = p.exportTheme;
   document.getElementById('pref-snapping').checked = p.snapping;
   document.getElementById('pref-new-frame').value = p.newFrameMode;
   document.getElementById('pref-region-overlay').checked = p.showRegionOverlay;
@@ -2064,6 +2067,7 @@ document.getElementById('btn-export-gif').addEventListener('click', async () => 
       width: w,
       height: h,
       fps: 20,
+      theme: getPref('exportTheme'),
       onProgress: ({ phase, value }) => {
         // Rendering is the first half, encoding the second half of the bar.
         const pct = phase === 'render' ? value * 50 : 50 + value * 50;
@@ -2098,6 +2102,7 @@ document.getElementById('btn-export-mp4').addEventListener('click', async () => 
     else { h = maxSide; w = Math.round(maxSide * aspect); }
     const { blob, ext } = await exportVideo(state.board, {
       width: w, height: h, fps: 30,
+      theme: getPref('exportTheme'),
       onProgress: ({ value }) => {
         exportBar.style.width = (value * 100).toFixed(0) + '%';
         exportStatus.textContent = 'Recording… ' + Math.round(value * 100) + '%';
