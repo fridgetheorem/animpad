@@ -11,11 +11,15 @@
 //
 // Colors are lowercase '#rrggbb', or 'transparent' when None is chosen.
 
-// Common palette: 6 colors (2 rows of 3) that read on light and dark canvases.
-export const COMMON_COLORS = [
+// Default palette: 6 colors (2 rows of 3) that read on light and dark
+// canvases. Used when no palette is passed; the app overrides this from the
+// user's editable 'palette' preference.
+export const DEFAULT_PALETTE = [
   '#e5484d', '#f5b301', '#30a46c',
   '#3a7bd5', '#8b5cf6', '#1b1b20',
 ];
+// Back-compat alias.
+export const COMMON_COLORS = DEFAULT_PALETTE;
 
 function normalizeHex(c) {
   if (typeof c !== 'string') return null;
@@ -27,7 +31,7 @@ function normalizeHex(c) {
 }
 
 export function createColorPicker(container, opts = {}) {
-  const palette = opts.colors || COMMON_COLORS;
+  let palette = (opts.colors || DEFAULT_PALETTE).map((c) => normalizeHex(c) || c);
   const allowNone = !!opts.allowNone;
   let value = normalizeHex(opts.value) || palette[0];
   let customColor = value !== 'transparent' && !palette.includes(value) ? value : '#888888';
@@ -46,7 +50,8 @@ export function createColorPicker(container, opts = {}) {
   native.value = value !== 'transparent' && /^#[0-9a-f]{6}$/.test(value) ? value : customColor;
   container.appendChild(native);
 
-  const swatches = []; // { el, color } for palette + special swatches
+  let swatches = [];   // { el, color, kind } for palette + special swatches
+  let customEl = null; // the custom-color swatch
 
   function addSwatch(color, { kind = 'color', title } = {}) {
     const el = document.createElement('button');
@@ -61,18 +66,25 @@ export function createColorPicker(container, opts = {}) {
     return el;
   }
 
-  if (allowNone) {
-    addSwatch('transparent', { kind: 'none', title: 'No fill' })
-      .addEventListener('click', () => commit('transparent'));
+  // (Re)build the swatch grid from the current palette.
+  function build() {
+    grid.innerHTML = '';
+    swatches = [];
+    if (allowNone) {
+      addSwatch('transparent', { kind: 'none', title: 'No fill' })
+        .addEventListener('click', () => commit('transparent'));
+    }
+    for (const c of palette) {
+      addSwatch(c).addEventListener('click', () => commit(c));
+    }
+    customEl = addSwatch(customColor, { kind: 'custom', title: 'Custom color…' });
+    customEl.addEventListener('click', () => {
+      native.value = /^#[0-9a-f]{6}$/.test(customColor) ? customColor : '#888888';
+      native.click();
+    });
+    paintCustom();
+    highlight();
   }
-  for (const c of palette) {
-    addSwatch(c).addEventListener('click', () => commit(c));
-  }
-  const customEl = addSwatch(customColor, { kind: 'custom', title: 'Custom color…' });
-  customEl.addEventListener('click', () => {
-    native.value = /^#[0-9a-f]{6}$/.test(customColor) ? customColor : '#888888';
-    native.click();
-  });
 
   native.addEventListener('input', () => {
     customColor = native.value;
@@ -87,6 +99,7 @@ export function createColorPicker(container, opts = {}) {
   });
 
   function paintCustom() {
+    if (!customEl) return;
     customEl.style.background = /^#[0-9a-f]{6}$/.test(customColor) ? customColor : '';
     customEl.classList.toggle('has-color', /^#[0-9a-f]{6}$/.test(customColor));
   }
@@ -101,7 +114,7 @@ export function createColorPicker(container, opts = {}) {
       s.el.classList.toggle('active', active);
     }
     // Custom swatch is active when the value is a color not in the palette.
-    customEl.classList.toggle('active', match && match !== 'transparent' && !matchedPalette);
+    if (customEl) customEl.classList.toggle('active', !!match && match !== 'transparent' && !matchedPalette);
   }
 
   function commit(c) {
@@ -111,8 +124,7 @@ export function createColorPicker(container, opts = {}) {
     if (opts.onChange) opts.onChange(value);
   }
 
-  paintCustom();
-  highlight();
+  build();
 
   return {
     get value() { return value; },
@@ -122,6 +134,11 @@ export function createColorPicker(container, opts = {}) {
       if (value !== 'transparent' && !palette.includes(value)) customColor = value;
       paintCustom();
       highlight();
+    },
+    // Replace the palette swatches (e.g. when the preference changes).
+    setColors(colors) {
+      palette = (colors || DEFAULT_PALETTE).map((c) => normalizeHex(c) || c);
+      build();
     },
   };
 }

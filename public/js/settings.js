@@ -1,6 +1,7 @@
 // User preferences, persisted to localStorage. Preferences are app-wide
 // (not per-board) and drive optional/visual features. Future optional
 // features can be added to DEFAULTS and surfaced in the settings pane.
+import { DEFAULT_PALETTE } from './color-picker.js';
 
 const KEY = 'animpad:prefs';
 
@@ -11,6 +12,7 @@ export const DEFAULTS = {
   snapping: true,         // align/size snapping while dragging shapes
   newFrameMode: 'duplicate', // 'duplicate' | 'empty' default for + Frame
   showRegionOverlay: true,   // draw the output-region rectangle on the canvas
+  palette: [...DEFAULT_PALETTE], // editable color swatches in the pickers
 };
 
 let prefs = load();

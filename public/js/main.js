@@ -13,7 +13,7 @@ import { setIcon, icon } from './icons.js';
 import { VERSION, BUILD } from './version.js';
 import { getPref, setPref, onPrefChange, getPrefs } from './settings.js';
 import { watchVersion } from './version-watch.js';
-import { createColorPicker } from './color-picker.js';
+import { createColorPicker, DEFAULT_PALETTE } from './color-picker.js';
 import * as store from './storage.js';
 
 const canvas = document.getElementById('canvas');
@@ -1799,12 +1799,12 @@ const shapeTextMode = document.getElementById('shape-textmode');
 // once per interaction: onInput snapshots the first live change, onChange is
 // the committed swatch/picker selection.
 const shapeFill = createColorPicker(document.getElementById('shape-fill'), {
-  value: '#cfe3ff', allowNone: true,
+  value: '#cfe3ff', allowNone: true, colors: getPref('palette'),
   onInput: (c) => applyShapeColor('fill', c, /* live */ true),
   onChange: (c) => applyShapeColor('fill', c, false),
 });
 const shapeStroke = createColorPicker(document.getElementById('shape-stroke'), {
-  value: '#333333',
+  value: '#333333', colors: getPref('palette'),
   onInput: (c) => applyShapeColor('stroke', c, true),
   onChange: (c) => applyShapeColor('stroke', c, false),
 });
@@ -2003,7 +2003,7 @@ bindClipControl(el.clipFadeTo, (c) => { c.params.to = Number(el.clipFadeTo.value
 // Flow clip color picker (swatches + custom), snapshot once per interaction.
 let clipColorSnapped = false;
 const clipColorPicker = createColorPicker(document.getElementById('clip-color'), {
-  value: '#e5484d',
+  value: '#e5484d', colors: getPref('palette'),
   onInput: (c) => {
     const clip = selectedClip(); if (!clip) return;
     if (!clipColorSnapped) { pushHistory(); clipColorSnapped = true; }
@@ -2126,10 +2126,40 @@ function initSettingsUI() {
   newFrameSel.addEventListener('change', () => setPref('newFrameMode', newFrameSel.value));
   regionChk.addEventListener('change', () => setPref('showRegionOverlay', regionChk.checked));
 
+  document.getElementById('pref-palette-reset').addEventListener('click', () => {
+    setPref('palette', [...DEFAULT_PALETTE]);
+    renderPaletteEditor();
+  });
+
   // React to preference changes (also covers programmatic changes).
   onPrefChange((key) => {
     if (key === 'canvasTheme') { applyCanvasTheme(); draw(); }
     if (key === 'showRegionOverlay') draw();
+    if (key === 'palette') {
+      const colors = getPref('palette');
+      shapeFill.setColors(colors);
+      shapeStroke.setColors(colors);
+      clipColorPicker.setColors(colors);
+    }
+  });
+}
+
+// Build the editable palette (one color input per swatch) in Settings.
+function renderPaletteEditor() {
+  const host = document.getElementById('pref-palette');
+  host.innerHTML = '';
+  const colors = getPref('palette');
+  colors.forEach((color, i) => {
+    const input = document.createElement('input');
+    input.type = 'color';
+    input.value = /^#[0-9a-f]{6}$/i.test(color) ? color : '#888888';
+    input.title = 'Palette color ' + (i + 1);
+    input.addEventListener('input', () => {
+      const next = getPref('palette').slice();
+      next[i] = input.value;
+      setPref('palette', next);
+    });
+    host.appendChild(input);
   });
 }
 
@@ -2141,6 +2171,7 @@ function openSettings() {
   document.getElementById('pref-snapping').checked = p.snapping;
   document.getElementById('pref-new-frame').value = p.newFrameMode;
   document.getElementById('pref-region-overlay').checked = p.showRegionOverlay;
+  renderPaletteEditor();
   settingsModal.classList.remove('hidden');
 }
 
