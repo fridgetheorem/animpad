@@ -7,6 +7,7 @@ const KEY = 'animpad:prefs';
 export const DEFAULTS = {
   canvasTheme: 'light',   // 'light' | 'dark' canvas background
   exportTheme: 'view',    // 'view' | 'light' | 'dark' theme for GIF/MP4 export
+  autosave: true,         // debounced autosave of the current board
   snapping: true,         // align/size snapping while dragging shapes
   newFrameMode: 'duplicate', // 'duplicate' | 'empty' default for + Frame
   showRegionOverlay: true,   // draw the output-region rectangle on the canvas

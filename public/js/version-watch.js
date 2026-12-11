@@ -24,7 +24,11 @@ const DEFAULTS = {
 // Start watching. Returns a handle with stop() to cancel.
 export function watchVersion(options = {}) {
   const cfg = { ...DEFAULTS, ...options };
-  let baseline;          // build id at first successful poll
+  // Seed the baseline from the build this page was served with (stamped into
+  // a <meta name="app-build"> by the server), so a sync that happened before
+  // the first poll is still detected.
+  const stamped = document.querySelector('meta[name="app-build"]');
+  let baseline = stamped ? stamped.getAttribute('content') : undefined;
   let notified = null;   // build id we've already reported for
   let timer = null;
   let stopped = false;
@@ -82,7 +86,7 @@ export function watchVersion(options = {}) {
 
   function onVisibility() {
     if (document.hidden) { clearTimeout(timer); }
-    else { tick(); } // immediate check on refocus, then resume scheduling
+    else { clearTimeout(timer); tick(); } // immediate check on refocus, then resume
   }
 
   document.addEventListener('visibilitychange', onVisibility);

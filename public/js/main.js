@@ -102,6 +102,7 @@ function pushHistory() {
   history.past.push(snapshot());
   if (history.past.length > history.limit) history.past.shift();
   history.future = [];
+  scheduleAutosave();
 }
 
 function applySnapshot(snap) {
@@ -114,6 +115,7 @@ function applySnapshot(snap) {
   syncFrameDurationInput();
   updatePropertiesPanel();
   draw();
+  scheduleAutosave();
 }
 
 function undo() {
@@ -1590,9 +1592,47 @@ function initIcons() {
 }
 
 document.getElementById('btn-save').addEventListener('click', () => {
-  store.saveBoard(state.board);
-  flash('Saved');
+  saveNow('Saved');
 });
+
+/* ---------- Autosave ---------- */
+// Debounced autosave: board mutations (via pushHistory) and undo/redo mark
+// the board dirty and schedule a save a short while after edits settle.
+// Flushed on page hide/unload so nothing is lost. Controlled by the
+// 'autosave' preference.
+
+let autosaveTimer = null;
+let dirty = false;
+const AUTOSAVE_DELAY = 1500;
+
+function saveNow(label) {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  store.saveBoard(state.board);
+  dirty = false;
+  flash(label || 'Saved');
+}
+
+function scheduleAutosave() {
+  dirty = true;
+  if (!getPref('autosave')) return;
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => {
+    autosaveTimer = null;
+    if (!dirty) return;
+    store.saveBoard(state.board);
+    dirty = false;
+    flash('Autosaved');
+  }, AUTOSAVE_DELAY);
+}
+
+// Persist immediately if there are pending changes (tab hidden / closing).
+function flushAutosave() {
+  if (dirty) { store.saveBoard(state.board); dirty = false; }
+}
+window.addEventListener('visibilitychange', () => { if (document.hidden) flushAutosave(); });
+window.addEventListener('pagehide', flushAutosave);
+window.addEventListener('beforeunload', flushAutosave);
 
 function flash(msg) {
   const el = document.getElementById('save-status');
@@ -2015,12 +2055,17 @@ function initSettingsUI() {
 
   const themeSel = document.getElementById('pref-canvas-theme');
   const exportThemeSel = document.getElementById('pref-export-theme');
+  const autosaveChk = document.getElementById('pref-autosave');
   const snapChk = document.getElementById('pref-snapping');
   const newFrameSel = document.getElementById('pref-new-frame');
   const regionChk = document.getElementById('pref-region-overlay');
 
   themeSel.addEventListener('change', () => setPref('canvasTheme', themeSel.value));
   exportThemeSel.addEventListener('change', () => setPref('exportTheme', exportThemeSel.value));
+  autosaveChk.addEventListener('change', () => {
+    setPref('autosave', autosaveChk.checked);
+    if (autosaveChk.checked) scheduleAutosave(); // catch up on pending edits
+  });
   snapChk.addEventListener('change', () => setPref('snapping', snapChk.checked));
   newFrameSel.addEventListener('change', () => setPref('newFrameMode', newFrameSel.value));
   regionChk.addEventListener('change', () => setPref('showRegionOverlay', regionChk.checked));
@@ -2036,6 +2081,7 @@ function openSettings() {
   const p = getPrefs();
   document.getElementById('pref-canvas-theme').value = p.canvasTheme;
   document.getElementById('pref-export-theme').value = p.exportTheme;
+  document.getElementById('pref-autosave').checked = p.autosave;
   document.getElementById('pref-snapping').checked = p.snapping;
   document.getElementById('pref-new-frame').value = p.newFrameMode;
   document.getElementById('pref-region-overlay').checked = p.showRegionOverlay;

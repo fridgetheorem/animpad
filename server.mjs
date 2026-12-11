@@ -108,6 +108,21 @@ const server = createServer(async (req, res) => {
 
     const data = await readFile(filePath);
     const type = MIME[extname(filePath).toLowerCase()] || 'application/octet-stream';
+
+    // Stamp the current build into index.html so the client's version watcher
+    // uses the exact build that produced this page as its baseline. This
+    // catches a sync that lands between the HTML being served and the first
+    // poll (otherwise the first poll would just adopt the new build silently).
+    if (pathname === '/index.html') {
+      const b = await currentBuild();
+      const html = data.toString('utf8').replace(
+        '</head>',
+        `  <meta name="app-build" content="${b.build}">\n</head>`);
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+      res.end(html);
+      return;
+    }
+
     res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
     res.end(data);
   } catch (err) {
