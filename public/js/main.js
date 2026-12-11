@@ -995,16 +995,26 @@ function addImageFromFile(file) {
 // Frames row: each frame is a block sized by its duration, in sequence.
 // Click to select; double-click name to rename; × to delete; drag right edge
 // to resize the frame's duration.
+// Frames row: each frame is a block whose pixel width is proportional to its
+// own duration (fixed scale), so the row SCROLLS horizontally rather than
+// squeezing every frame into the bar width. This keeps short frames grabbable
+// and makes dragging a frame's length direct.
+const FRAME_PX_PER_MS = 0.12;      // 900ms -> ~108px
+const FRAME_MIN_PX = 48;           // never shrink a block below this
+function frameBlockWidth(dur) {
+  return Math.max(FRAME_MIN_PX, Math.round((dur || DEFAULT_FRAME_MS) * FRAME_PX_PER_MS));
+}
+
 function renderFramesRow() {
   const row = document.getElementById('frames-row');
   row.innerHTML = '';
   const frames = state.board.frames;
-  const total = frames.reduce((a, f) => a + (f.duration || DEFAULT_FRAME_MS), 0) || 1;
   frames.forEach((frame, i) => {
     const dur = frame.duration || DEFAULT_FRAME_MS;
     const block = document.createElement('div');
     block.className = 'frame-block' + (i === state.frameIndex ? ' active' : '');
-    block.style.width = (dur / total * 100) + '%';
+    block.style.width = frameBlockWidth(dur) + 'px';
+    block.dataset.index = i;
     block.addEventListener('click', () => gotoFrame(i));
 
     const label = document.createElement('span');
@@ -1033,13 +1043,10 @@ function renderFramesRow() {
     del.addEventListener('click', (ev) => { ev.stopPropagation(); deleteFrame(i); });
     block.appendChild(del);
 
-    if (i < frames.length - 1 || frames.length === 1) {
-      // Resize handle on the right edge of every block.
-    }
     const handle = document.createElement('div');
     handle.className = 'fb-handle';
     handle.title = 'Drag to change this frame\u2019s length';
-    handle.addEventListener('pointerdown', (ev) => startFrameResize(ev, i));
+    handle.addEventListener('pointerdown', (ev) => startFrameResize(ev, i, block, label));
     block.appendChild(handle);
 
     row.appendChild(block);
@@ -1057,33 +1064,40 @@ function gotoFrame(i) {
   draw();
 }
 
-// Drag a frame block's right edge to change its duration (stable ms-per-px).
-function startFrameResize(ev, index) {
+// Drag a frame block's right edge to change its duration. Resizes the live
+// block in place (no row rebuild mid-drag, which would destroy the handle and
+// drop the pointer) and commits on release.
+function startFrameResize(ev, index, block, label) {
   ev.preventDefault();
   ev.stopPropagation();
   const handle = ev.currentTarget;
   handle.setPointerCapture(ev.pointerId);
   const frames = state.board.frames;
+  const frame = frames[index];
   pushHistory();
-  const row = document.getElementById('frames-row');
-  const rect = row.getBoundingClientRect();
-  const total = frames.reduce((a, f) => a + (f.duration || DEFAULT_FRAME_MS), 0) || 1;
-  const msPerPx = total / rect.width;
-  let beforeMs = 0;
-  for (let k = 0; k < index; k++) beforeMs += frames[k].duration || DEFAULT_FRAME_MS;
+  const startX = ev.clientX;
+  const startDur = frame.duration || DEFAULT_FRAME_MS;
+  const msPerPx = 1 / FRAME_PX_PER_MS;
+
   const move = (e) => {
-    const cursorMs = (e.clientX - rect.left) * msPerPx;
-    const v = Math.max(50, Math.round((cursorMs - beforeMs) / 50) * 50);
-    frames[index].duration = v;
-    renderFramesRow();
+    const dMs = (e.clientX - startX) * msPerPx;
+    const v = Math.max(50, Math.round((startDur + dMs) / 50) * 50);
+    frame.duration = v;
+    // Update only the dragged block + label; don't rebuild the row.
+    block.style.width = frameBlockWidth(v) + 'px';
+    if (label) label.textContent = frame.name + ' · ' + v + 'ms';
     if (index === state.frameIndex) { syncFrameDurationInput(); renderFrameTimeline(); }
   };
   const up = () => {
-    handle.removeEventListener('pointermove', move);
-    handle.removeEventListener('pointerup', up);
+    handle.releasePointerCapture?.(ev.pointerId);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    renderFramesRow(); // final layout pass
   };
-  handle.addEventListener('pointermove', move);
-  handle.addEventListener('pointerup', up);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
 }
 
 // Delete a frame with confirmation. Refuses to remove the last frame.

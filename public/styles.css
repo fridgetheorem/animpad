@@ -214,29 +214,35 @@ html, body {
 #frames-row {
   position: relative;
   display: flex;
+  flex-wrap: nowrap;
   height: 30px;
   margin: 6px 12px 2px;
   border-radius: 4px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
   background: var(--panel-2);
+  scrollbar-width: thin;
 }
+#frames-row::-webkit-scrollbar { height: 6px; }
+#frames-row::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 .frame-block {
   position: relative;
+  flex: 0 0 auto;
   border-right: 1px solid var(--border);
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 14px 0 8px;
   font-size: 11px;
   color: var(--text-dim);
   cursor: pointer;
   overflow: hidden;
   white-space: nowrap;
-  min-width: 24px;
+  min-width: 48px;
 }
 .frame-block.active { background: var(--accent-dim); color: var(--text); }
 .fb-label { pointer-events: auto; overflow: hidden; text-overflow: ellipsis; }
 .fb-del {
-  position: absolute; top: 2px; right: 8px;
+  position: absolute; top: 2px; right: 16px;
   width: 16px; height: 16px; line-height: 12px; padding: 0;
   font-size: 13px; color: #fff; background: rgba(0,0,0,0.35);
   border: none; border-radius: 3px; cursor: pointer; opacity: 0;
@@ -244,12 +250,12 @@ html, body {
 .frame-block:hover .fb-del { opacity: 1; }
 .fb-del:hover { background: #c0392b; }
 .fb-handle {
-  position: absolute; top: 0; bottom: 0; right: 0; width: 8px;
-  cursor: ew-resize; z-index: 3;
+  position: absolute; top: 0; bottom: 0; right: 0; width: 12px;
+  cursor: ew-resize; z-index: 3; touch-action: none;
 }
 .fb-handle::after {
-  content: ''; position: absolute; right: 2px; top: 3px; bottom: 3px;
-  width: 2px; background: var(--text-dim); border-radius: 1px;
+  content: ''; position: absolute; right: 3px; top: 3px; bottom: 3px;
+  width: 3px; background: var(--text-dim); border-radius: 2px;
 }
 .fb-handle:hover::after { background: var(--accent); }
 .frame-rename {
