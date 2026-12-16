@@ -101,6 +101,9 @@ html, body {
 }
 .menu.wide { min-width: 210px; }
 .menu.hidden { display: none; }
+/* Viewport-aware flips applied by positionMenu() so menus never go offscreen. */
+.menu.align-right { left: auto; right: 0; }
+.menu.drop-down { bottom: auto; top: calc(100% + 6px); }
 .menu-item {
   text-align: left;
   background: transparent;

@@ -1929,12 +1929,49 @@ function closeAllMenus() {
 function toggleMenu(menu) {
   const wasOpen = !menu.classList.contains('hidden');
   closeAllMenus();
-  if (!wasOpen) menu.classList.remove('hidden');
+  if (!wasOpen) {
+    menu.classList.remove('hidden');
+    positionMenu(menu);
+  }
+}
+
+// Pick which way a dropdown opens based on where its button sits in the
+// viewport, so the menu never renders offscreen. Defaults (set in CSS) open
+// upward and left-aligned; we flip to right-aligned and/or downward only when
+// the default would overflow the window edge.
+function positionMenu(menu) {
+  // Reset any prior flip so measurement reflects the default placement.
+  menu.classList.remove('align-right', 'drop-down');
+  const margin = 8; // keep this far from the viewport edge
+  const anchor = menu.closest('.split-btn') || menu.parentElement;
+  const aRect = anchor.getBoundingClientRect();
+  const mRect = menu.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth;
+  const vh = document.documentElement.clientHeight;
+
+  // Horizontal: default is left-aligned to the anchor. If the menu would run
+  // past the right edge, right-align it to the anchor instead.
+  if (aRect.left + mRect.width + margin > vw) {
+    menu.classList.add('align-right');
+  }
+
+  // Vertical: default opens upward. If there isn't room above but there is
+  // below, open downward.
+  const spaceAbove = aRect.top;
+  const spaceBelow = vh - aRect.bottom;
+  if (mRect.height + margin > spaceAbove && spaceBelow > spaceAbove) {
+    menu.classList.add('drop-down');
+  }
 }
 
 // Click outside any split button closes open menus.
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.split-btn')) closeAllMenus();
+});
+
+// Re-evaluate the open direction of any visible menu when the window resizes.
+window.addEventListener('resize', () => {
+  document.querySelectorAll('.menu:not(.hidden)').forEach(positionMenu);
 });
 
 // Camera drawer and export dropdown toggles.
