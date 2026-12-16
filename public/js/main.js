@@ -1247,6 +1247,13 @@ function renderFramesRow() {
     block.dataset.index = i;
     block.addEventListener('click', () => gotoFrame(i));
 
+    // Grip on the left edge: drag to reorder this frame within the sequence.
+    const grip = document.createElement('div');
+    grip.className = 'fb-grip';
+    grip.title = 'Drag to reorder this frame';
+    grip.addEventListener('pointerdown', (ev) => startFrameReorder(ev, i, block));
+    block.appendChild(grip);
+
     const label = document.createElement('span');
     label.className = 'fb-label';
     label.textContent = frame.name + ' · ' + dur + 'ms';
@@ -1324,6 +1331,86 @@ function startFrameResize(ev, index, block, label) {
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);
     renderFramesRow(); // final layout pass
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+}
+
+// Move a frame from one index to another, keeping the currently-selected
+// frame selected (its index follows the move). Pushes history and rebuilds.
+function moveFrame(from, to) {
+  const frames = state.board.frames;
+  to = Math.max(0, Math.min(frames.length - 1, to));
+  if (from === to) return;
+  pushHistory();
+  const sel = frames[state.frameIndex];       // track selection by identity
+  const [moved] = frames.splice(from, 1);
+  frames.splice(to, 0, moved);
+  state.frameIndex = frames.indexOf(sel);
+  renderFramesRow();
+  renderFrameTimeline();
+  syncFrameDurationInput();
+  draw();
+}
+
+// Drag a frame block by its left grip to reorder it within the sequence.
+// A drop indicator shows where the frame will land; the order commits on
+// release. The row is not rebuilt mid-drag (which would drop the pointer).
+function startFrameReorder(ev, index, block) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (state.playing) return;
+  const grip = ev.currentTarget;
+  grip.setPointerCapture(ev.pointerId);
+  const row = document.getElementById('frames-row');
+  const blocks = Array.from(row.children);
+
+  // Marker drawn between blocks to show the insertion point.
+  const marker = document.createElement('div');
+  marker.className = 'fb-drop-marker';
+  row.appendChild(marker);
+
+  block.classList.add('dragging');
+
+  // Insertion index given the pointer's x position (in row content coords).
+  const targetIndexAt = (clientX) => {
+    const x = clientX - row.getBoundingClientRect().left + row.scrollLeft;
+    let acc = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const w = blocks[i].offsetWidth;
+      if (x < acc + w / 2) return i;
+      acc += w;
+    }
+    return blocks.length;
+  };
+
+  // Place the marker at the left edge of block `i` (or after the last block).
+  const placeMarker = (i) => {
+    let left;
+    if (i >= blocks.length) left = blocks[blocks.length - 1].offsetLeft + blocks[blocks.length - 1].offsetWidth;
+    else left = blocks[i].offsetLeft;
+    marker.style.left = left + 'px';
+  };
+
+  let target = index;
+  placeMarker(index);
+
+  const move = (e) => {
+    target = targetIndexAt(e.clientX);
+    placeMarker(target);
+  };
+  const up = (e) => {
+    grip.releasePointerCapture?.(ev.pointerId);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    marker.remove();
+    block.classList.remove('dragging');
+    // Convert the "insert before index" target into a final array position.
+    let to = targetIndexAt(e.clientX);
+    if (to > index) to -= 1;   // account for removing the dragged item first
+    moveFrame(index, to);      // rebuilds the row
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
