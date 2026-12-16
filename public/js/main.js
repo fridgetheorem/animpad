@@ -610,8 +610,10 @@ function snapResize(shape, kind) {
 function setTool(tool) {
   if (tool === 'delete') { deleteSelection(); return; }
   state.tool = tool;
-  // Leaving the marquee tool clears any multi-selection.
-  if (tool !== 'marquee' && state.selectedIds.size) {
+  // A multi-selection is meaningful for both the marquee and select tools
+  // (select lets you grab and move the group). Clear it only when switching
+  // to a creation/drawing tool, where it has no meaning.
+  if (tool !== 'marquee' && tool !== 'select' && state.selectedIds.size) {
     state.selectedIds.clear();
     draw();
   }
@@ -681,7 +683,34 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 
   // Marquee (region select): drag a box to select all shapes inside it.
+  // Exception: pressing on a shape that's already part of the current
+  // selection starts a group move, so you can select-then-drag without a
+  // tool switch. Ctrl/Shift+click toggles a shape in/out of the selection.
   if (state.tool === 'marquee') {
+    const hit = hitTest(world.x, world.y);
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+
+    if (additive && hit) {
+      toggleInSelection(hit.id);
+      if (groupSelectionIds().size) {
+        beginGroupMove(world);
+        canvas.style.cursor = 'move';
+      }
+      draw();
+      return;
+    }
+
+    if (hit && groupSelectionIds().has(hit.id)) {
+      // Grab the existing selection and move it as a group.
+      if (!state.selectedId) state.selectedId = hit.id;
+      updatePropertiesPanel();
+      beginGroupMove(world);
+      canvas.style.cursor = 'move';
+      draw();
+      return;
+    }
+
+    // Otherwise start a fresh marquee selection.
     state.selectedId = null;
     state.selectedIds.clear();
     updatePropertiesPanel();
@@ -739,7 +768,8 @@ canvas.addEventListener('pointerdown', (e) => {
     }
 
     // Plain click on a shape already in a multi-selection -> group move.
-    if (hit && state.selectedIds.has(hit.id) && state.selectedIds.size > 1) {
+    const groupIds = groupSelectionIds();
+    if (hit && groupIds.has(hit.id) && groupIds.size > 1) {
       state.selectedId = hit.id;
       updatePropertiesPanel();
       beginGroupMove(world);
